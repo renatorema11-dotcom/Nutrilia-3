@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button, Input } from '@/components/ui';
 import { X, UserPlus, Loader2, Copy, Check } from 'lucide-react';
 import { createPatient, Patient } from '@/lib/patients';
+import { PatientAccountError } from '@/lib/firebase';
 
 interface AddPatientModalProps {
   isOpen: boolean;
@@ -102,7 +103,7 @@ export function AddPatientModal({ isOpen, onClose, onPatientAdded }: AddPatientM
       }
     } catch (err: any) {
       console.error('Erro ao adicionar paciente:', err);
-      setError('Ocorreu um erro ao cadastrar o paciente. Tente novamente.');
+      setError(err instanceof PatientAccountError ? err.message : 'Ocorreu um erro ao cadastrar o paciente. Tente novamente.');
     } finally {
       setLoading(false);
     }

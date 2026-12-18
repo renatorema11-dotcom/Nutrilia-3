@@ -552,7 +552,7 @@ export async function sendPlanEmail(db: Firestore, input: { nutritionistId: stri
   const snap = await patientRef.get();
   const last = snap.exists ? Date.parse(String(snap.data()?.planEmailSentAt || '')) : NaN;
   if (Number.isFinite(last) && Date.now() - last < 10 * 60_000) {
-    return { ok: true, speech: 'Acabei de enviar o plano para o seu e-mail. Dê uma olhada na caixa de entrada e no spam.' };
+    return { ok: true, recent: true, speech: 'Acabei de enviar o plano para o seu e-mail. Dê uma olhada na caixa de entrada e no spam.' };
   }
 
   const settings = await loadSettings(db, input.nutritionistId);

@@ -128,10 +128,11 @@ function noticeAllowed(now: number): boolean {
 /** Avisa os responsáveis de que há um cadastro esperando. Devolve se pelo menos um e-mail saiu. */
 async function notifyAdmins(db: Firestore, record: ApprovalRecord, now: Date): Promise<boolean> {
   const recipients = adminEmails();
-  if (!recipients.length || !noticeAllowed(now.getTime())) return false;
+  if (!recipients.length) return false;
   try {
     const sender = await adminSender(db);
-    if (!sender) return false;
+    // A cota de avisos só conta e-mail que pode sair: sem remetente conectado, nada é gasto.
+    if (!sender || !noticeAllowed(now.getTime())) return false;
     // Com o link assinado, o botão abre o cadastro desta pessoa já com "Aprovar" e "Recusar", sem login.
     const token = approvalLinkToken(record.uid, now);
     const note = (text: string) => p('<span style="font-size:13px;color:#5b6f67">' + text + '</span>');

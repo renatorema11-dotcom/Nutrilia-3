@@ -21,7 +21,7 @@ const STEPS: TourStep[] = [
   {
     target: '.tour-plan-generator',
     title: 'Gerador Criativo de Cardápios com IA',
-    content: 'Nesta área, você pode gerar ideias criativas de planos e receitas com auxílio do Gemini, totalmente alinhadas aos seus objetivos e preferências!',
+    content: 'Nesta área, você pode gerar ideias criativas de planos e receitas com auxílio da IA, totalmente alinhadas aos seus objetivos e preferências!',
     placement: 'bottom',
   },
   {

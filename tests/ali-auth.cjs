@@ -108,6 +108,16 @@ async function test(name,options,status,inspect=()=>{}) {
   await test('Medição decimal passa à persistência simulada',{body:{action:'log_measurement',confirmed:true,payload:{weight:'80,5'}}},200,ev=>{
     assert.equal(ev.find(e=>e[0]==='saved-patient')[1].weight,80.5);
   });
+  await test('Meta de perder peso: diz quanto falta',{body:{action:'log_measurement',confirmed:true,payload:{weight:'80,5'}}},200,(ev,res)=>{
+    assert.match(res.body.speech,/Faltam 5\.5 kg para chegar na sua meta de 75 kg\./);
+  });
+  await test('Meta de ganhar peso: a distância não vira zero',{patient:{weight:55,targetWeight:60},body:{action:'log_measurement',confirmed:true,payload:{weight:56}}},200,(ev,res)=>{
+    assert.match(res.body.speech,/Faltam 4 kg para chegar na sua meta de 60 kg\./);
+    assert.doesNotMatch(res.body.speech,/Faltam 0 kg/);
+  });
+  await test('Peso igual à meta: parabeniza',{body:{action:'log_measurement',confirmed:true,payload:{weight:75}}},200,(ev,res)=>{
+    assert.match(res.body.speech,/Você chegou na sua meta de 75 kg\. Parabéns!/);
+  });
   await test('Solicitação confirmada permanece pendente',{body:{action:'request_appointment',confirmed:true,payload:{preferredDate:'2026-10-01 14:00'}}},200,ev=>{
     const request=ev.find(e=>e[0]==='add'&&e[1]==='appointmentRequests')[2];
     assert.equal(request.status,'pending');

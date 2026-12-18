@@ -127,7 +127,6 @@ export async function cancelNextByNutritionist(db: Firestore, nutritionistId: st
   return cancelStored(db, next, 'nutritionist', now);
 }
 
-/** Pedido por voz: cancela a próxima consulta do paciente. */
 /**
  * A nutricionista troca o horário da próxima consulta de um paciente dela. Ela escolhe o horário que quiser
  * (não precisa caber na grade de atendimento); se bater com outro compromisso, a Ali avisa e só segue com force.
@@ -197,6 +196,7 @@ export async function rescheduleNextByNutritionist(db: Firestore, nutritionistId
   };
 }
 
+/** Pedido por voz: cancela a próxima consulta do paciente. */
 export async function cancelNextAppointment(db: Firestore, patientUid: string, now = new Date()): Promise<ActionResult> {
   const [next] = await upcomingForPatient(db, patientUid, now);
   if (!next) return { ok: false, status: 409, speech: `${NO_APPOINTMENT} Quer que eu veja os horários livres para marcar uma?` };

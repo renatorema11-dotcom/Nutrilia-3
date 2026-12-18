@@ -14,6 +14,10 @@ ADMIN_EMAILS (runtime, não é segredo) é o e-mail de quem aprova o cadastro de
 
 ELEVENLABS_API_KEY (runtime) permite ao servidor emitir a credencial de cada conversa da Ali (POST /api/ali/session) para quem está logado. Ordem para ligar a autenticação dos agentes: primeiro o app no ar com a chave e as conversas funcionando, só depois "Ativar autenticação" nos dois agentes na ElevenLabs (tirando a lista de permitidos, que não se combina com autenticação). Sem a chave, a rota responde 503 e as telas usam só o ID do agente.
 
+Pagamentos (runtime): ASAAS_API_KEY é a chave da conta NutriAli no Asaas; ASAAS_ENV="production" liga a conta real, qualquer outro valor usa o sandbox. ASAAS_WEBHOOK_TOKEN (mínimo 16 caracteres) tem de ser o mesmo token cadastrado no webhook do Asaas apontando para /api/asaas/webhook; o Asaas o envia no cabeçalho asaas-access-token. Sem ele os avisos de pagamento são recusados e nenhum Premium ou consulta paga é liberado.
+
+MCP_SERVER_SECRET (runtime, mínimo 32 caracteres) protege o servidor MCP da Ali da nutricionista em /api/mcp, e vai no cabeçalho x-mcp-secret (ou Authorization) configurado no agente da ElevenLabs. Vazio ou curto, a rota fica fechada. GEMINI_MODEL é opcional (padrão gemini-2.5-flash).
+
 Depois de subir, conferir status saudável, HTTPS válido, página de login, hostname autorizado no Firebase Authentication, login real e rejeição de chamadas da Ali sem autenticação. Seguir n8n/README.md para parear as credenciais e testar com paciente fictício antes de ativar as ações.
 
 O build Next.js e os testes passaram localmente; a imagem Docker precisa ser construída e verificada na VPS, pois Docker não está instalado no ambiente local.

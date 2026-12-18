@@ -252,7 +252,13 @@ export async function POST(req: Request) {
         });
 
         await audit(db, patientUid, (patient.nutritionistId as string) || null, action);
-        return speechResponse(`Perfeito! Registrei ${weight} kg${bodyFat ? ` e ${bodyFat}% de gordura` : ''} no seu acompanhamento de hoje. ${patient.targetWeight ? `Faltam ${Math.max(0, Math.round((weight - patient.targetWeight) * 10) / 10)} kg para chegar na sua meta de ${patient.targetWeight} kg. ` : ''}Sua nutricionista vai ver essa evolução no painel dela.`);
+        // A meta pode ser perder ou ganhar peso: a distância conta para os dois lados.
+        const target = typeof patient.targetWeight === 'number' && patient.targetWeight > 0 ? patient.targetWeight : null;
+        const gap = target === null ? null : Math.round(Math.abs(weight - target) * 10) / 10;
+        const goalLine = gap === null ? '' : gap === 0
+          ? `Você chegou na sua meta de ${target} kg. Parabéns! `
+          : `Faltam ${gap} kg para chegar na sua meta de ${target} kg. `;
+        return speechResponse(`Perfeito! Registrei ${weight} kg${bodyFat ? ` e ${bodyFat}% de gordura` : ''} no seu acompanhamento de hoje. ${goalLine}Sua nutricionista vai ver essa evolução no painel dela.`);
       }
 
       case 'log_meal': {

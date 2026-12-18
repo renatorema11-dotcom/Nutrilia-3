@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, Badge, Button, Input } from '
 import { ArrowLeft, Clock, Wand2, CheckCircle2, Plus, Loader2, Trash2, MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { getPatientById, updatePatient, deletePatient, Patient, Plan } from '@/lib/patients';
+import { getPatientById, updatePatient, Patient, Plan } from '@/lib/patients';
 import { ApiError, postJson } from '@/lib/api-client';
 import { AliFoodLogs } from '@/components/ali-food-logs';
 import { ConsultationNotes } from '@/components/consultation-notes';
@@ -195,10 +195,15 @@ export default function PatientProfile() {
     setPatient({ ...patient, pendingPlan: null });
   };
 
+  // Tira o paciente da lista dela. A conta e o histórico do paciente não são apagados.
   const handleDeletePatient = async () => {
-    if (window.confirm(`Tem certeza que deseja remover ${patient.name}?`)) {
-      await deletePatient(patient.id);
+    const ok = window.confirm(`Remover ${patient.name} da sua lista?\n\nA conta e o histórico do paciente continuam com ele, e ele poderá escolher outra nutricionista. Você deixa de ver o prontuário e o chat.`);
+    if (!ok) return;
+    try {
+      await postJson('/api/nutritionist/patients/unlink', { patientId: patient.id });
       router.push('/nutritionist/patients');
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : 'Não foi possível remover o paciente agora. Tente de novo em instantes.');
     }
   };
 
@@ -251,7 +256,8 @@ export default function PatientProfile() {
             <button
               onClick={handleDeletePatient}
               className="p-2 text-red-500 hover:bg-red-50 rounded-lg text-xs flex items-center gap-1 border border-red-200 transition-colors"
-              title="Excluir paciente"
+              title="Remover da sua lista"
+              aria-label="Remover da sua lista"
             >
               <Trash2 className="w-4 h-4" />
             </button>

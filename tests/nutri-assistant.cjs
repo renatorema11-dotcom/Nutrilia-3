@@ -296,6 +296,11 @@ context.now = NOW;
     assert.match(google.sent[0].html, /Segunda a sexta/);
     assert.match(google.sent[0].html, /Feijão &lt;carioca&gt;/);
     assert.doesNotMatch(google.sent[0].html, /Vazio/);
+    // Pedido repetido em menos de 10 minutos: nada sai de novo, e a Ali não diz que acabou de enviar.
+    const again = await run("sendPlanToPatient(db, 'nutri-1', name)");
+    assert.equal(again.ok, true);
+    assert.match(again.speech, /já foi enviado por e-mail há poucos minutos/);
+    assert.equal(google.sent.length, 1);
     const refuse = async (name) => { context.name = name; return run("sendPlanToPatient(db, 'nutri-1', name)"); };
     assert.match((await refuse('João Pereira')).speech, /não tem e-mail cadastrado/);
     assert.match((await refuse('Ana Paula Lima')).speech, /ainda está em rascunho/);
