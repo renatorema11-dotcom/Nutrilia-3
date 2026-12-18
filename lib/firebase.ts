@@ -25,24 +25,39 @@ export function generateTempPassword(length = 12): string {
   return pw;
 }
 
-// Helper to create Firebase Auth user account for a patient without logging out current active user.
-// Retorna { uid, tempPassword } para o nutricionista compartilhar a senha apenas uma vez.
-export async function createPatientAuthUser(email: string, name: string): Promise<{ uid: string | null; tempPassword: string }> {
-  const tempPassword = generateTempPassword();
-  try {
-    const secondaryApp = getApps().find((a) => a.name === 'SecondaryAuthApp') || initializeApp(firebaseConfig, 'SecondaryAuthApp');
-    const secondaryAuth = getAuth(secondaryApp);
-    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
-    if (userCredential.user) {
-      await updateProfile(userCredential.user, { displayName: name });
-      await signOut(secondaryAuth);
-      return { uid: userCredential.user.uid, tempPassword };
-    }
-    return { uid: null, tempPassword };
-  } catch (error: any) {
-    console.warn('Patient auth registration note:', error?.message || error);
-    return { uid: null, tempPassword };
+/** Erro de cadastro do paciente com uma mensagem que a nutricionista entende e pode agir. */
+export class PatientAccountError extends Error {}
+
+function patientAccountMessage(code: string): string {
+  if (code === 'auth/email-already-in-use') {
+    return 'Já existe uma conta no NutriAli com este e-mail. Peça ao paciente para entrar com ela e escolher você em "Meu Nutricionista".';
   }
+  if (code === 'auth/invalid-email') return 'Este e-mail não é válido. Confira e tente de novo.';
+  if (code === 'auth/network-request-failed') return 'Sem conexão agora. Confira a internet e tente de novo.';
+  if (code === 'auth/too-many-requests') return 'Muitas tentativas em pouco tempo. Aguarde alguns minutos e tente de novo.';
+  return 'Não foi possível criar o acesso do paciente agora. Tente de novo em instantes.';
+}
+
+// Cria o login do paciente num app secundário do Firebase, sem tirar a nutricionista da sessão.
+// Devolve { uid, tempPassword } para ela compartilhar a senha uma única vez. Se a conta não puder ser criada
+// (e-mail já usado, por exemplo), lança PatientAccountError: o paciente não é cadastrado pela metade.
+export async function createPatientAuthUser(email: string, name: string): Promise<{ uid: string; tempPassword: string }> {
+  const tempPassword = generateTempPassword();
+  const secondaryApp = getApps().find((a) => a.name === 'SecondaryAuthApp') || initializeApp(firebaseConfig, 'SecondaryAuthApp');
+  const secondaryAuth = getAuth(secondaryApp);
+  let userCredential;
+  try {
+    userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, tempPassword);
+  } catch (error: any) {
+    throw new PatientAccountError(patientAccountMessage(typeof error?.code === 'string' ? error.code : ''));
+  }
+  try {
+    await updateProfile(userCredential.user, { displayName: name });
+  } catch {
+    // O nome no login é só cosmético: o cadastro do paciente já leva o nome.
+  }
+  await signOut(secondaryAuth).catch(() => {});
+  return { uid: userCredential.user.uid, tempPassword };
 }
 
 export { signInWithPopup, signOut, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, sendPasswordResetEmail };

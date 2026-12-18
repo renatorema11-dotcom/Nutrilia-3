@@ -1,5 +1,5 @@
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
-import { db, createPatientAuthUser, auth } from './firebase';
+import { collection, doc, getDocs, getDoc, setDoc, updateDoc, query, where } from 'firebase/firestore';
+import { db, createPatientAuthUser, auth, PatientAccountError } from './firebase';
 import { authFetch } from './api-client';
 
 export interface Measurement {
@@ -203,17 +203,11 @@ export async function createPatient(data: {
   bodyFat?: number;
   objective: string;
 }): Promise<Patient> {
-  let newId = 'pat_' + Date.now();
+  // Todo paciente tem login próprio: sem a conta criada, nada é gravado (antes ficava um paciente "pat_..."
+  // sem acesso, que nunca conseguia entrar no app).
+  if (!data.email) throw new PatientAccountError('Informe o e-mail do paciente.');
+  const { uid: newId, tempPassword } = await createPatientAuthUser(data.email.trim(), data.name);
   const now = new Date().toISOString();
-  let tempPassword: string | undefined;
-
-  if (data.email) {
-    const { uid, tempPassword: generatedPassword } = await createPatientAuthUser(data.email, data.name);
-    if (uid) {
-      newId = uid;
-      tempPassword = generatedPassword;
-    }
-  }
 
   const initialMeasurement: Measurement = {
     date: now.split('T')[0],
@@ -243,17 +237,15 @@ export async function createPatient(data: {
   const sanitizedPatient = removeUndefined(newPatient);
   await setDoc(doc(db, 'patients', newId), sanitizedPatient);
 
-  if (data.email) {
-    await setDoc(doc(db, 'users', newId), removeUndefined({
-      id: newId,
-      email: data.email,
-      displayName: data.name,
-      role: 'patient',
-      createdAt: now,
-      mustChangePassword: true,
-      patientData: sanitizedPatient
-    }), { merge: true });
-  }
+  await setDoc(doc(db, 'users', newId), removeUndefined({
+    id: newId,
+    email: data.email,
+    displayName: data.name,
+    role: 'patient',
+    createdAt: now,
+    mustChangePassword: true,
+    patientData: sanitizedPatient
+  }), { merge: true });
 
   return { ...newPatient, tempPassword };
 }
@@ -263,6 +255,3 @@ export async function updatePatient(id: string, updates: Partial<Patient>): Prom
   await updateDoc(doc(db, 'patients', id), sanitizedUpdates);
 }
 
-export async function deletePatient(id: string): Promise<void> {
-  await deleteDoc(doc(db, 'patients', id));
-}

@@ -344,6 +344,8 @@ export async function sendPlanToPatient(db: Firestore, nutritionistId: string, p
 
   const result = await sendPlanEmail(db, { nutritionistId, patientUid: patient.uid, patientName: patient.name, patientEmail: patient.email, days });
   if (!result.ok) return { ok: false, status: 502, speech: 'Não consegui enviar o e-mail agora. Nada foi enviado. Tente de novo em instantes.' };
+  // Envio repetido em menos de 10 minutos não sai de novo: dizer isso, e não que acabou de ser enviado.
+  if (result.recent) return { ok: true, speech: `O plano de ${patient.name} já foi enviado por e-mail há poucos minutos, então não mandei de novo. Se precisar reenviar, peça daqui a 10 minutos.` };
   return { ok: true, speech: `O plano alimentar de ${patient.name} foi enviado para o e-mail cadastrado.`, email: { to: patient.name, subject: 'Seu plano alimentar' } };
 }
 
@@ -914,7 +916,6 @@ export interface SpreadsheetInput { sheet?: unknown; patientName?: unknown; draf
 
 type Built = { ok: true; spec: SheetSpec; speech: (chart: boolean) => string } | { ok: false; result: ActionResult };
 
-/** Dia AAAA-MM-DD de um instante gravado, no fuso dela ('' quando não dá para ler). */
 async function patientsSpec(db: Firestore, nutritionistId: string, lastSeen: LastSeenLookup, timeZone: string, today: string): Promise<Built> {
   const snap = await db.collection('patients').where('nutritionistId', '==', nutritionistId).get();
   const docs = snap.docs.filter((doc) => typeof doc.data()?.name === 'string' && doc.data().name.trim());

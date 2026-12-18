@@ -77,7 +77,9 @@ service cloud.firestore {
       allow update: if isNutritionist() && resource.data.nutritionistId == request.auth.uid
         && request.resource.data.nutritionistId == request.auth.uid
         && !changedKeys().hasAny(['premium']);
-      allow delete: if isNutritionist() && resource.data.nutritionistId == request.auth.uid;
+      // Ninguém apaga o prontuário pelo navegador. "Remover da lista" só desfaz o vínculo, no servidor
+      // (/api/nutritionist/patients/unlink); apagar os dados de vez é o pedido de exclusão da LGPD.
+      allow delete: if false;
 
       allow create: if isSignedIn() && request.auth.uid == patientId
         && request.resource.data.keys().hasOnly(['id', 'name', 'email', 'age', 'weight', 'height', 'targetWeight',
