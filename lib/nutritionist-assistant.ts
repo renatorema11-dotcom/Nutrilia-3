@@ -1,7 +1,7 @@
 // Ali da nutricionista: pacientes, agenda e e-mails da própria nutricionista. Somente no servidor.
 // Cada função recebe o uid já conferido pela rota e só enxerga os dados dessa nutricionista.
 import type { Firestore } from 'firebase-admin/firestore';
-import { cleanText, describeAttendance, describeClinic, joinPt, matchByName, sanitizeContacts } from './ali-settings';
+import { cleanText, describeAttendance, describeClinic, joinPt, matchPeople, nameKey, personLabels, sanitizeContacts } from './ali-settings';
 import type { AliContact } from './ali-settings';
 import { describeDates, isFree, localDateKey, parseLocalDateTime, slotLabel, toOffsetIso } from './agenda';
 import type { Interval } from './agenda';
@@ -23,6 +23,8 @@ import { planBrainContext } from './nutritionist-brain';
 
 const NOT_CONNECTED = 'A sua conta do Google não está conectada à Ali. Entre em Minha Ali e clique em Conectar Google.';
 const DAILY_EMAIL_LIMIT = 40;
+/** Cabe o nome e o e-mail juntos, sem cortar o endereço no meio. */
+const MAX_PERSON_TEXT = 300;
 const ONE_DAY_MS = 86_400_000;
 
 // ───────────── Contatos salvos ─────────────
@@ -44,6 +46,8 @@ interface PatientRow {
   uid: string;
   name: string;
   email: string | null;
+  /** O nome ou, quando ele se repete entre os pacientes dela, o nome com o e-mail. */
+  label: string;
   objective: string;
   weight: number | null;
   targetWeight: number | null;
@@ -55,7 +59,7 @@ interface PatientRow {
 
 async function loadPatients(db: Firestore, nutritionistId: string): Promise<PatientRow[]> {
   const snap = await db.collection('patients').where('nutritionistId', '==', nutritionistId).get();
-  return snap.docs
+  const rows = snap.docs
     .map((doc) => {
       const d = doc.data() || {};
       const status = d.currentPlan?.status;
@@ -73,41 +77,107 @@ async function loadPatients(db: Firestore, nutritionistId: string): Promise<Pati
     })
     .filter((patient) => patient.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return withLabels(rows);
 }
 
 type Picked<T> = { ok: true; value: T } | { ok: false; result: ActionResult };
 
-/** Um nome falado precisa apontar para uma pessoa só; senão a Ali pergunta de novo. */
-function pickOne<T extends { name: string }>(people: T[], spoken: unknown, kind: string): Picked<T> {
-  const name = cleanText(spoken, 120);
-  if (!name) return { ok: false, result: { ok: false, status: 422, speech: `Qual é o nome ${kind}?` } };
-  const matches = matchByName(people, name);
-  if (matches.length === 1) return { ok: true, value: matches[0] };
-  if (!matches.length) return { ok: false, result: { ok: false, status: 404, speech: `Não encontrei ninguém com o nome ${name}. Pode repetir o nome completo?` } };
-  return { ok: false, result: { ok: false, status: 409, speech: `Encontrei mais de uma pessoa: ${joinPt(matches.slice(0, 5).map((m) => m.name))}. Qual delas?` } };
+interface Person {
+  name: string;
+  email: string | null;
+  /** Como a Ali diz a pessoa: o nome ou, quando ele se repete na lista, o nome com o e-mail. */
+  label: string;
+}
+
+function withLabels<T extends { name: string; email: string | null }>(people: T[]): (T & { label: string })[] {
+  const labels = personLabels(people);
+  return people.map((person, index) => ({ ...person, label: labels[index] }));
+}
+
+/** A pergunta da Ali quando o pedido serve para mais de uma pessoa. */
+function whichOne(matches: Person[]): string {
+  const groups = new Map<string, Person>();
+  for (const person of matches) {
+    const key = `${nameKey(person.name)}|${(person.email || '').toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, person);
+  }
+  const options = [...groups.values()];
+  if (options.length === 1) {
+    const [person] = options;
+    // Nada aqui pode levar a apagar o prontuário errado: sem e-mail, podem ser pessoas diferentes.
+    return person.email
+      ? `Há ${matches.length} cadastros com o mesmo nome e o mesmo e-mail: ${person.label}. Não consigo saber qual é o certo. Abra Pacientes no aplicativo e confira um por um antes de excluir o repetido.`
+      : `Há ${matches.length} cadastros com o nome ${person.name} e nenhum deles tem e-mail, então não consigo separar um do outro. Faça isso direto no prontuário certo, em Pacientes no aplicativo.`;
+  }
+  const names = new Set(options.map((person) => nameKey(person.name))).size;
+  const rest = options.length - 5;
+  const list = options.map((person) => person.label);
+  const ask = names === options.length ? 'Qual delas?' : names === 1 ? 'Qual é o e-mail da pessoa certa?' : 'Qual delas? Diga o nome e o e-mail.';
+  const noEmail = names < options.length && options.some((person) => !person.email) ? ' Se for quem está sem e-mail, é só dizer.' : '';
+  return `Encontrei mais de uma pessoa: ${rest > 0 ? `${list.slice(0, 5).join(', ')} e mais ${rest}` : joinPt(list)}. ${ask}${noEmail}`;
+}
+
+/** Um nome ou e-mail falado precisa apontar para uma pessoa só; senão a Ali pergunta de novo. */
+function pickOne<T extends Person>(people: T[], spoken: unknown, kind: string): Picked<T> {
+  const stop = (status: number, speech: string): Picked<T> => ({ ok: false, result: { ok: false, status, speech } });
+  const said = cleanText(spoken, MAX_PERSON_TEXT);
+  if (!said) return stop(422, `Qual é o nome ${kind}?`);
+  const { matches, email, otherName, several } = matchPeople(people, said);
+  if (several) return stop(422, `Só consigo fazer para uma pessoa por vez, e vieram ${several.length} e-mails: ${joinPt(several.slice(0, 5))}. Com qual deles eu começo?`);
+  if (!matches.length) {
+    return stop(404, email
+      ? `Não encontrei ninguém com o e-mail ${email} entre os seus cadastros. Pode conferir o e-mail ou dizer o nome completo?`
+      : `Não encontrei ninguém com o nome ${said}. Pode repetir o nome completo?`);
+  }
+  if (matches.length > 1) return stop(409, whichOne(matches));
+  if (otherName) return stop(409, `O cadastro com o e-mail ${email} está no nome de ${matches[0].name}. É essa pessoa?`);
+  return { ok: true, value: matches[0] };
+}
+
+/** Nome repetido: a resposta de uma ação diz também o e-mail, para ela ver em qual cadastro foi feito. */
+export function sayWho(result: ActionResult, person: { name: string; label?: string }): ActionResult {
+  const label = person.label;
+  if (!result.ok || !label || label === person.name || result.speech.includes(label)) return result;
+  // Frase à parte: trocar o nome no meio do texto também mexeria no que ela ditou ("biscoito Maria").
+  const which = `Cadastro usado: ${label}.`;
+  return { ...result, speech: result.speech.trim().endsWith('?') ? `${which} ${result.speech}` : `${result.speech} ${which}` };
+}
+
+/** O jeito de dizer os pacientes dela que têm o nome repetido, pelo uid. Quem não está aqui é chamado só pelo nome. */
+export async function patientLabels(db: Firestore, nutritionistId: string): Promise<Map<string, string>> {
+  return new Map((await loadPatients(db, nutritionistId)).filter((patient) => patient.label !== patient.name).map((patient) => [patient.uid, patient.label]));
 }
 
 /**
- * O paciente dela pelo nome falado, só com uid e nome (para as ações do segundo cérebro, lib/nutritionist-actions.ts).
- * Nome que não aponta para uma pessoa só da lista dela volta como a pergunta que a Ali deve fazer.
+ * O paciente dela pelo nome ou e-mail falado, só com uid, nome e o jeito de dizer (para as ações do segundo cérebro, lib/nutritionist-actions.ts).
+ * Pedido que não aponta para uma pessoa só da lista dela volta como a pergunta que a Ali deve fazer.
  */
-export async function findPatient(db: Firestore, nutritionistId: string, spoken: unknown): Promise<Picked<{ uid: string; name: string }>> {
+export async function findPatient(db: Firestore, nutritionistId: string, spoken: unknown): Promise<Picked<{ uid: string; name: string; label: string }>> {
   const picked = pickOne(await loadPatients(db, nutritionistId), spoken, 'do paciente');
-  return picked.ok ? { ok: true, value: { uid: picked.value.uid, name: picked.value.name } } : picked;
+  return picked.ok ? { ok: true, value: { uid: picked.value.uid, name: picked.value.name, label: picked.value.label } } : picked;
 }
 
 export async function listPatients(db: Firestore, nutritionistId: string, search: unknown): Promise<ActionResult> {
   const all = await loadPatients(db, nutritionistId);
   if (!all.length) return { ok: true, speech: 'Você ainda não tem pacientes vinculados no NutriAli.', patients: [] };
-  const query = cleanText(search, 120);
-  const found = query ? matchByName(all, query) : all;
-  if (!found.length) return { ok: true, speech: `Não encontrei paciente com o nome ${query}. Você tem ${all.length} no total.`, patients: [] };
-  const spoken = found.slice(0, 12).map((patient) => patient.name);
+  const query = cleanText(search, MAX_PERSON_TEXT);
+  const wanted = query ? matchPeople(all, query) : null;
+  const found = wanted ? wanted.matches : all;
+  if (!found.length) {
+    const missing = wanted?.several ? `os e-mails ${joinPt(wanted.several)}` : wanted?.email ? `o e-mail ${wanted.email}` : `o nome ${query}`;
+    return { ok: true, speech: `Não encontrei paciente com ${missing}. Você tem ${all.length} no total.`, patients: [] };
+  }
+  // O e-mail só aparece quando é preciso: nome repetido, ou quando ela procurou pelo próprio e-mail.
+  const byEmail = !!wanted && (!!wanted.email || !!wanted.several);
+  const spoken = found.slice(0, 12).map((patient) => patient.label);
   const rest = found.length - spoken.length;
   return {
     ok: true,
     speech: `${query ? 'Encontrei' : 'Você tem'} ${found.length} ${found.length === 1 ? 'paciente' : 'pacientes'}: ${joinPt(spoken)}${rest > 0 ? `, e mais ${rest}` : ''}.`,
-    patients: found.slice(0, 40).map((patient) => ({ name: patient.name, objective: patient.objective, nextAppointment: patient.nextAppointment })),
+    patients: found.slice(0, 40).map((patient) => ({
+      name: patient.name, objective: patient.objective, nextAppointment: patient.nextAppointment,
+      ...(byEmail || patient.label !== patient.name ? { email: patient.email } : {}),
+    })),
   };
 }
 
@@ -118,7 +188,7 @@ export async function patientSummary(db: Firestore, nutritionistId: string, name
   const plan = patient.plan === 'approved' ? (patient.pendingDraft ? 'plano aprovado, com um rascunho novo esperando a sua aprovação' : 'plano aprovado') : patient.plan === 'draft' ? 'plano em rascunho, esperando a sua aprovação' : 'ainda sem plano';
   return {
     ok: true,
-    speech: `${patient.name}: objetivo ${patient.objective || 'não informado'}; `
+    speech: `${patient.label}: objetivo ${patient.objective || 'não informado'}; `
       + `peso atual ${patient.weight ?? 'não informado'}${patient.weight === null ? '' : ' quilos'}, meta ${patient.targetWeight ?? 'não informada'}${patient.targetWeight === null ? '' : ' quilos'}; `
       + `${plan}; próxima consulta ${patient.nextAppointment || 'não agendada'}; `
       + `${patient.email ? 'tem e-mail cadastrado' : 'sem e-mail cadastrado'}.`,
@@ -215,17 +285,17 @@ export async function scheduleConsultation(db: Firestore, nutritionistId: string
   try {
     const booked = result.appointment as { label?: unknown } | undefined;
     const closed = await closeRequestsAfterBooking(db, nutritionistId, patient.uid, typeof booked?.label === 'string' ? booked.label : '', now);
-    if (closed) return { ...result, speech: `${result.speech} O pedido de consulta que estava aberto foi marcado como atendido.` };
+    if (closed) return sayWho({ ...result, speech: `${result.speech} O pedido de consulta que estava aberto foi marcado como atendido.` }, patient);
   } catch (error) {
     reportServerError('Ali da nutricionista: consulta marcada, mas o pedido de consulta não foi encerrado.', error);
   }
-  return result;
+  return sayWho(result, patient);
 }
 
 export async function cancelConsultation(db: Firestore, nutritionistId: string, patientName: unknown, now = new Date()): Promise<ActionResult> {
   const picked = pickOne(await loadPatients(db, nutritionistId), patientName, 'do paciente');
   if (!picked.ok) return picked.result;
-  return cancelNextByNutritionist(db, nutritionistId, picked.value.uid, now);
+  return sayWho(await cancelNextByNutritionist(db, nutritionistId, picked.value.uid, now), picked.value);
 }
 
 export interface RescheduleInput { patientName?: unknown; date?: unknown; time?: unknown; force?: unknown }
@@ -237,7 +307,7 @@ export async function rescheduleConsultation(db: Firestore, nutritionistId: stri
   const settings = await loadSettings(db, nutritionistId);
   const timing = readTiming(input.date, input.time, settings.durationMinutes, settings.timezone, now);
   if (!timing.ok) return timing.result;
-  return rescheduleNextByNutritionist(db, nutritionistId, picked.value.uid, timing.start, input.force === true, now);
+  return sayWho(await rescheduleNextByNutritionist(db, nutritionistId, picked.value.uid, timing.start, input.force === true, now), picked.value);
 }
 
 // ───────────── Prontuário, chat e plano ─────────────
@@ -284,7 +354,7 @@ export async function logMeasurement(db: Firestore, nutritionistId: string, inpu
   const gap = target === null ? null : Math.round(Math.abs(weight - target) * 10) / 10;
   return {
     ok: true,
-    speech: `Anotei ${spokenKilos(weight)}${bodyFat !== null ? ` e ${String(bodyFat).replace('.', ',')} por cento de gordura` : ''} no prontuário de ${patient.name}, com a data de hoje.`
+    speech: `Anotei ${spokenKilos(weight)}${bodyFat !== null ? ` e ${String(bodyFat).replace('.', ',')} por cento de gordura` : ''} no prontuário de ${patient.label}, com a data de hoje.`
       + (gap === null ? '' : gap === 0 ? ` A meta de ${spokenKilos(target as number)} foi atingida.` : ` A diferença para a meta de ${spokenKilos(target as number)} é de ${spokenKilos(gap)}.`),
     measurement: { patientName: patient.name, date: today, weight, bodyFat },
   };
@@ -304,7 +374,7 @@ export async function sendChatMessage(db: Firestore, nutritionistId: string, inp
   if (text.length > CHAT_MESSAGE_MAX) return { ok: false, status: 422, speech: 'O recado ficou longo demais para o chat. Resuma em poucas frases ou mande por e-mail.' };
 
   await postChatMessage(db, nutritionistId, patient.uid, text, now);
-  return { ok: true, speech: `Recado enviado para ${patient.name} no chat do aplicativo.`, message: { to: patient.name } };
+  return { ok: true, speech: `Recado enviado para ${patient.label} no chat do aplicativo.`, message: { to: patient.name } };
 }
 
 /** Mesmo endereço e mesmo formato das mensagens que ela escreve na tela "Chat com Pacientes". */
@@ -322,11 +392,11 @@ export async function sendPlanToPatient(db: Firestore, nutritionistId: string, p
   const picked = pickOne(await loadPatients(db, nutritionistId), patientName, 'do paciente');
   if (!picked.ok) return picked.result;
   const patient = picked.value;
-  if (!patient.email) return { ok: false, status: 422, speech: `${patient.name} não tem e-mail cadastrado.` };
+  if (!patient.email) return { ok: false, status: 422, speech: `${patient.label} não tem e-mail cadastrado.` };
   if (patient.plan !== 'approved') {
     return { ok: false, status: 409, speech: patient.plan === 'draft'
-      ? `O plano de ${patient.name} ainda está em rascunho. Aprove no aplicativo antes de enviar.`
-      : `${patient.name} ainda não tem plano alimentar.` };
+      ? `O plano de ${patient.label} ainda está em rascunho. Aprove no aplicativo antes de enviar.`
+      : `${patient.label} ainda não tem plano alimentar.` };
   }
   const access = await getAccess(db, nutritionistId);
   if (!access.ok) return accessProblem(access.reason);
@@ -340,11 +410,11 @@ export async function sendPlanToPatient(db: Firestore, nutritionistId: string, p
       items: (Array.isArray(meal?.items) ? meal.items : []).slice(0, 12).map((item: unknown) => String(item).slice(0, 500)),
     })),
   })).filter((day) => day.meals.length);
-  if (!days.length) return { ok: false, status: 409, speech: `O plano de ${patient.name} está sem refeições. Confira no aplicativo antes de enviar.` };
+  if (!days.length) return { ok: false, status: 409, speech: `O plano de ${patient.label} está sem refeições. Confira no aplicativo antes de enviar.` };
 
   const result = await sendPlanEmail(db, { nutritionistId, patientUid: patient.uid, patientName: patient.name, patientEmail: patient.email, days });
   if (!result.ok) return { ok: false, status: 502, speech: 'Não consegui enviar o e-mail agora. Nada foi enviado. Tente de novo em instantes.' };
-  return { ok: true, speech: `O plano alimentar de ${patient.name} foi enviado para o e-mail cadastrado.`, email: { to: patient.name, subject: 'Seu plano alimentar' } };
+  return { ok: true, speech: `O plano alimentar de ${patient.label} foi enviado para o e-mail cadastrado.`, email: { to: patient.name, subject: 'Seu plano alimentar' } };
 }
 
 // ───────────── Resumo da semana ─────────────
@@ -379,21 +449,21 @@ export async function weekSummary(db: Firestore, nutritionistId: string, lastSee
     parts.push(`Nos próximos sete dias há ${data.appointments.length} ${data.appointments.length === 1 ? 'consulta marcada' : 'consultas marcadas'}; a primeira é ${dayOf.format(new Date(`${next.date}T12:00:00Z`))}${next.time ? `, às ${next.time}` : ''}, com ${next.patientName}.`);
   } else parts.push('Não há consultas marcadas para os próximos sete dias.');
   parts.push(active.length
-    ? `Nos últimos sete dias, ${active.length === 1 ? 'registrou refeição ou peso' : 'registraram refeição ou peso'}: ${spokenNames(active.map((patient) => patient.name))}.`
+    ? `Nos últimos sete dias, ${active.length === 1 ? 'registrou refeição ou peso' : 'registraram refeição ou peso'}: ${spokenNames(active.map((patient) => patient.label))}.`
     : 'Nos últimos sete dias ninguém registrou refeição nem peso.');
   if (data.seenKnown) {
     parts.push(away.length
-      ? `Sem abrir o aplicativo há uma semana ou mais: ${spokenNames(away.map((patient) => patient.name))}.`
+      ? `Sem abrir o aplicativo há uma semana ou mais: ${spokenNames(away.map((patient) => patient.label))}.`
       : 'Todos abriram o aplicativo nos últimos sete dias.');
   }
-  if (drafts.length) parts.push(`Planos esperando a sua aprovação: ${spokenNames(drafts.map((patient) => patient.name))}.`);
-  if (noPlan.length) parts.push(`Ainda sem plano: ${spokenNames(noPlan.map((patient) => patient.name))}.`);
+  if (drafts.length) parts.push(`Planos esperando a sua aprovação: ${spokenNames(drafts.map((patient) => patient.label))}.`);
+  if (noPlan.length) parts.push(`Ainda sem plano: ${spokenNames(noPlan.map((patient) => patient.label))}.`);
   return {
     ok: true,
     speech: parts.join(' '),
     summary: {
-      patients: data.patients.length, appointments: data.appointments.length, active: active.map((patient) => patient.name),
-      away: data.seenKnown ? away.map((patient) => patient.name) : null, drafts: drafts.map((patient) => patient.name), noPlan: noPlan.map((patient) => patient.name),
+      patients: data.patients.length, appointments: data.appointments.length, active: active.map((patient) => patient.label),
+      away: data.seenKnown ? away.map((patient) => patient.label) : null, drafts: drafts.map((patient) => patient.label), noPlan: noPlan.map((patient) => patient.label),
     },
   };
 }
@@ -461,13 +531,15 @@ async function closeRequestsAfterBooking(db: Firestore, nutritionistId: string, 
 export async function listAppointmentRequests(db: Firestore, nutritionistId: string, now = new Date()): Promise<ActionResult> {
   const requests = await pendingRequests(db, nutritionistId);
   if (!requests.length) return { ok: true, speech: 'Não há pedidos de consulta esperando resposta.', requests: [] };
-  const spoken = requests.slice(0, 8).map((request) => `${request.patientName}, ${preference(request.preferredDate)}, ${requestAge(request.createdAt, now)}`
+  const labels = await patientLabels(db, nutritionistId);
+  const whoAsked = (request: PendingRequest) => labels.get(request.patientUid) || request.patientName;
+  const spoken = requests.slice(0, 8).map((request) => `${whoAsked(request)}, ${preference(request.preferredDate)}, ${requestAge(request.createdAt, now)}`
     + (request.notes ? `; observação: ${clipSpoken(request.notes, 160)}` : ''));
   return {
     ok: true,
     speech: `Você tem ${requests.length} ${requests.length === 1 ? 'pedido de consulta esperando resposta' : 'pedidos de consulta esperando resposta'}: `
       + `${spoken.map(withPeriod).join(' ')}${requests.length > spoken.length ? ` E mais ${requests.length - spoken.length}.` : ''}`,
-    requests: requests.slice(0, 20).map((request) => ({ patientName: request.patientName, preferredDate: request.preferredDate, notes: request.notes, createdAt: request.createdAt })),
+    requests: requests.slice(0, 20).map((request) => ({ patientName: whoAsked(request), preferredDate: request.preferredDate, notes: request.notes, createdAt: request.createdAt })),
   };
 }
 
@@ -479,7 +551,7 @@ export async function declineAppointmentRequest(db: Firestore, nutritionistId: s
   if (!picked.ok) return picked.result;
   const patient = picked.value;
   const open = (await pendingRequests(db, nutritionistId)).filter((request) => request.patientUid === patient.uid);
-  if (!open.length) return { ok: false, status: 409, speech: `${patient.name} não tem pedido de consulta esperando resposta.` };
+  if (!open.length) return { ok: false, status: 409, speech: `${patient.label} não tem pedido de consulta esperando resposta.` };
   const text = cleanText(input.text, CHAT_MESSAGE_MAX + 1);
   if (text.length > CHAT_MESSAGE_MAX) return { ok: false, status: 422, speech: 'O recado ficou longo demais para o chat. Resuma em poucas frases.' };
   const withMessage = text.length >= 2;
@@ -489,7 +561,7 @@ export async function declineAppointmentRequest(db: Firestore, nutritionistId: s
   if (withMessage) await postChatMessage(db, nutritionistId, patient.uid, text, now);
   return {
     ok: true,
-    speech: `Pedido de consulta de ${patient.name} encerrado. `
+    speech: `Pedido de consulta de ${patient.label} encerrado. `
       + (withMessage ? 'O recado foi enviado no chat do aplicativo.' : 'No aplicativo, o paciente vê que o pedido não pôde ser atendido.'),
     request: { patientName: patient.name, status: 'declined', messageSent: withMessage },
   };
@@ -509,7 +581,7 @@ export async function addConsultationNote(db: Firestore, nutritionistId: string,
   if (text.length < 3) return { ok: false, status: 422, speech: 'O que você quer anotar?' };
   if (text.length > NOTE_BY_VOICE_MAX) return { ok: false, status: 422, speech: 'A anotação ficou longa demais para registrar por voz. Divida em partes ou escreva na tela do paciente.' };
   const note = await saveNote(db, nutritionistId, patient.uid, text, 'ali', now);
-  return { ok: true, speech: `Anotação salva no prontuário de ${patient.name}. Só você vê as anotações das consultas.`, note: { patientName: patient.name, createdAt: note.createdAt } };
+  return { ok: true, speech: `Anotação salva no prontuário de ${patient.label}. Só você vê as anotações das consultas.`, note: { patientName: patient.name, createdAt: note.createdAt } };
 }
 
 export async function consultationNotes(db: Firestore, nutritionistId: string, patientName: unknown): Promise<ActionResult> {
@@ -517,11 +589,11 @@ export async function consultationNotes(db: Firestore, nutritionistId: string, p
   if (!picked.ok) return picked.result;
   const patient = picked.value;
   const [notes, settings] = await Promise.all([listNotesFor(db, nutritionistId, patient.uid, 3), loadSettings(db, nutritionistId)]);
-  if (!notes.length) return { ok: true, speech: `Você ainda não tem anotações de consulta de ${patient.name}.`, notes: [] };
+  if (!notes.length) return { ok: true, speech: `Você ainda não tem anotações de consulta de ${patient.label}.`, notes: [] };
   const spoken = notes.map((note) => `Em ${noteDay(note.createdAt, settings.timezone)}: ${withPeriod(clipSpoken(note.text, 400))}`);
   return {
     ok: true,
-    speech: `${notes.length === 1 ? 'Última anotação' : `Últimas ${notes.length} anotações`} de ${patient.name}. ${spoken.join(' ')}`,
+    speech: `${notes.length === 1 ? 'Última anotação' : `Últimas ${notes.length} anotações`} de ${patient.label}. ${spoken.join(' ')}`,
     notes: notes.map((note) => ({ createdAt: note.createdAt, text: clipSpoken(note.text, 400) })),
   };
 }
@@ -588,7 +660,7 @@ export async function consultationBrief(db: Firestore, nutritionistId: string, p
   ]);
   const data = snap.exists ? snap.data() || {} : {};
   const profile = profileSnap.exists ? profileSnap.data() || {} : {};
-  const parts = [`Resumo de ${patient.name}, ${consultation ? `com consulta marcada para ${consultation.label}` : 'sem consulta marcada'}.`];
+  const parts = [`Resumo de ${patient.label}, ${consultation ? `com consulta marcada para ${consultation.label}` : 'sem consulta marcada'}.`];
   if (patient.objective) parts.push(`Objetivo: ${patient.objective}.`);
   // Segundo cérebro: alergias, intolerâncias e restrições da ficha vêm logo no começo, para não passarem despercebidas.
   const clinicalAlert = clinicalAlertLine(clinical);
@@ -683,7 +755,8 @@ export async function attentionList(db: Firestore, nutritionistId: string, lastS
   const quietKey = localDateKey(quietSince, tz);
   const weightKey = localDateKey(new Date(now.getTime() - ATTENTION_WEIGHT_DAYS * ONE_DAY_MS), tz);
 
-  const rows = await Promise.all(docs.map(async (doc) => {
+  const labels = personLabels(docs.map((doc) => ({ name: String(doc.data().name).trim(), email: isValidEmail(doc.data().email) ? doc.data().email : null })));
+  const rows = await Promise.all(docs.map(async (doc, index) => {
     const d = doc.data() || {};
     const reasons: { text: string; weight: number }[] = [];
     const request = requests.find((item) => item.patientUid === doc.id);
@@ -715,7 +788,7 @@ export async function attentionList(db: Firestore, nutritionistId: string, lastS
     if ((status && status !== 'approved') || (d.pendingPlan && typeof d.pendingPlan === 'object')) reasons.push({ weight: 2, text: 'o plano está esperando a sua aprovação' });
     else if (!status) reasons.push({ weight: 1, text: 'ainda não tem plano alimentar' });
     reasons.sort((a, b) => b.weight - a.weight);
-    return { name: String(d.name).trim(), reasons, score: reasons.reduce((sum, reason) => sum + reason.weight, 0) };
+    return { name: labels[index], reasons, score: reasons.reduce((sum, reason) => sum + reason.weight, 0) };
   }));
 
   const flagged = rows.filter((row) => row.reasons.length).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'pt-BR'));
@@ -798,9 +871,9 @@ export async function createPlanDraft(db: Firestore, nutritionistId: string, inp
   const ref = db.collection('patients').doc(patient.uid);
   const snap = await ref.get();
   const data = snap.exists ? snap.data() || {} : {};
-  if (jobRunning(planJobOf(data.planDraftJob), now)) return { ok: false, status: 409, speech: `Já estou montando um rascunho para ${patient.name}. Em instantes ele fica pronto.` };
+  if (jobRunning(planJobOf(data.planDraftJob), now)) return { ok: false, status: 409, speech: `Já estou montando um rascunho para ${patient.label}. Em instantes ele fica pronto.` };
   if (draftOf(data) && input.force !== true) {
-    return { ok: false, status: 409, speech: `${patient.name} já tem um rascunho de plano esperando a sua aprovação. Quer que eu faça um novo no lugar dele?` };
+    return { ok: false, status: 409, speech: `${patient.label} já tem um rascunho de plano esperando a sua aprovação. Quer que eu faça um novo no lugar dele?` };
   }
 
   // O nome do paciente não vai para a IA: ela só precisa dos números e do objetivo.
@@ -851,7 +924,7 @@ export async function createPlanDraft(db: Firestore, nutritionistId: string, inp
 
   return {
     ok: true,
-    speech: `Comecei a montar o rascunho do plano de ${patient.name}${instructions ? ', com as suas orientações' : ''}. Leva cerca de um minuto. `
+    speech: `Comecei a montar o rascunho do plano de ${patient.label}${instructions ? ', com as suas orientações' : ''}. Leva cerca de um minuto. `
       + 'Depois é só me pedir para ler o rascunho, ou abrir o prontuário no aplicativo para revisar e aprovar.'
       + (replacesApproved ? ' O plano atual continua valendo até você aprovar o novo.' : ''),
     plan: { patientName: patient.name, status: 'running' },
@@ -866,7 +939,7 @@ export async function planDraft(db: Firestore, nutritionistId: string, patientNa
   const snap = await db.collection('patients').doc(patient.uid).get();
   const data = snap.exists ? snap.data() || {} : {};
   const job = planJobOf(data.planDraftJob);
-  if (jobRunning(job, now)) return { ok: true, speech: `Ainda estou montando o rascunho de ${patient.name}. Peça de novo em alguns segundos.`, plan: { patientName: patient.name, status: 'running' } };
+  if (jobRunning(job, now)) return { ok: true, speech: `Ainda estou montando o rascunho de ${patient.label}. Peça de novo em alguns segundos.`, plan: { patientName: patient.name, status: 'running' } };
   // Falhou, ou ficou parado em andamento: o último pedido não gerou rascunho.
   const failed = !!job && job.status !== 'done';
   const draft = draftOf(data);
@@ -874,13 +947,13 @@ export async function planDraft(db: Firestore, nutritionistId: string, patientNa
     if (failed) {
       return {
         ok: true,
-        speech: `Não consegui montar o último rascunho de ${patient.name}. ${job?.reason ? `${withPeriod(job.reason)} ` : ''}Quer que eu tente de novo?`,
+        speech: `Não consegui montar o último rascunho de ${patient.label}. ${job?.reason ? `${withPeriod(job.reason)} ` : ''}Quer que eu tente de novo?`,
         plan: { patientName: patient.name, status: 'failed' },
       };
     }
     return {
       ok: true,
-      speech: `${patient.name} não tem rascunho de plano esperando aprovação.${patient.plan === 'approved' ? ' O plano aprovado continua valendo.' : ''} Quer que eu monte um?`,
+      speech: `${patient.label} não tem rascunho de plano esperando aprovação.${patient.plan === 'approved' ? ' O plano aprovado continua valendo.' : ''} Quer que eu monte um?`,
       plan: { patientName: patient.name, status: 'none' },
     };
   }
@@ -891,7 +964,7 @@ export async function planDraft(db: Firestore, nutritionistId: string, patientNa
   return {
     ok: true,
     speech: (failed ? 'O último pedido de rascunho não deu certo; este é o rascunho anterior. ' : '')
-      + `Rascunho do plano de ${patient.name}${draft.source === 'ali' ? ', feito pela Ali' : ''}, esperando a sua aprovação. `
+      + `Rascunho do plano de ${patient.label}${draft.source === 'ali' ? ', feito pela Ali' : ''}, esperando a sua aprovação. `
       + `${clipSpoken(describe(draft.days[0]), 900)}`
       + (totals ? ` Pela tabela TACO, ${draft.days[0].name} soma cerca de ${totals.kcal.toLocaleString('pt-BR')} calorias e ${totals.protein} gramas de proteína.` : '')
       + (others.length ? ` Também tem ${joinPt(others)}.` : '')
@@ -934,11 +1007,11 @@ async function weightsSpec(db: Firestore, nutritionistId: string, patientName: u
   const patient = picked.value;
   const snap = await db.collection('patients').doc(patient.uid).get();
   const entries = weightEntriesOf(snap.exists ? snap.data() || {} : {});
-  if (!entries.length) return { ok: false, result: { ok: false, status: 409, speech: `${patient.name} ainda não tem medições de peso registradas.` } };
+  if (!entries.length) return { ok: false, result: { ok: false, status: 409, speech: `${patient.label} ainda não tem medições de peso registradas.` } };
   return {
     ok: true,
     spec: weightSheet(patient.name, entries, patient.targetWeight, today),
-    speech: (chart) => `a evolução do peso de ${patient.name}, com ${entries.length} ${entries.length === 1 ? 'medição' : 'medições'}${chart ? ' e um gráfico' : ''}`,
+    speech: (chart) => `a evolução do peso de ${patient.label}, com ${entries.length} ${entries.length === 1 ? 'medição' : 'medições'}${chart ? ' e um gráfico' : ''}`,
   };
 }
 
@@ -956,14 +1029,14 @@ async function planSpec(db: Firestore, nutritionistId: string, patientName: unkn
   const days = (useDraft ? draft?.days : approved ? planDaysOf(approved) : []) || [];
   if (!days.some((day) => day.meals.some((meal) => meal.items.length))) {
     return { ok: false, result: { ok: false, status: 409, speech: wantsDraft && !draft
-      ? `${patient.name} não tem rascunho de plano esperando aprovação.`
-      : `${patient.name} ainda não tem plano alimentar com refeições.` } };
+      ? `${patient.label} não tem rascunho de plano esperando aprovação.`
+      : `${patient.label} ainda não tem plano alimentar com refeições.` } };
   }
   const withTaco = days.some((day) => day.meals.some((meal) => Array.isArray(meal.foods) && meal.foods.some(Boolean)));
   return {
     ok: true,
     spec: planSheet(patient.name, days, useDraft, today),
-    speech: () => `${useDraft ? 'o rascunho do plano' : 'o plano alimentar aprovado'} de ${patient.name}${withTaco ? ', com as calorias e os macros pela tabela TACO' : ''}`
+    speech: () => `${useDraft ? 'o rascunho do plano' : 'o plano alimentar aprovado'} de ${patient.label}${withTaco ? ', com as calorias e os macros pela tabela TACO' : ''}`
       + (!useDraft && draft ? '. O rascunho novo, que ainda espera a sua aprovação, ficou de fora' : ''),
   };
 }
@@ -1059,12 +1132,12 @@ export async function createSpreadsheet(db: Firestore, nutritionistId: string, i
   };
 }
 
-interface Person { name: string; email: string | null }
-
 /** Pacientes dela e contatos salvos na Minha Ali: os únicos destinos que a Ali aceita. */
 async function loadPeople(db: Firestore, nutritionistId: string): Promise<Person[]> {
   const [patients, contacts] = await Promise.all([loadPatients(db, nutritionistId), loadContacts(db, nutritionistId)]);
-  return [...patients.map((patient) => ({ name: patient.name, email: patient.email })), ...contacts];
+  // Paciente que também foi salvo como contato, com o mesmo nome e o mesmo e-mail, é uma pessoa só.
+  const samePerson = (contact: AliContact) => patients.some((patient) => patient.email?.toLowerCase() === contact.email.toLowerCase() && nameKey(patient.name) === nameKey(contact.name));
+  return withLabels([...patients.map((patient) => ({ name: patient.name, email: patient.email })), ...contacts.filter((contact) => !samePerson(contact))]);
 }
 
 export interface EventInput { title?: unknown; date?: unknown; time?: unknown; durationMinutes?: unknown; guest?: unknown; online?: unknown; notes?: unknown; force?: unknown }
@@ -1078,7 +1151,7 @@ export async function createEvent(db: Firestore, nutritionistId: string, input: 
   if (cleanText(input.guest, 120)) {
     const picked = pickOne(await loadPeople(db, nutritionistId), input.guest, 'do convidado');
     if (!picked.ok) return picked.result;
-    if (!picked.value.email) return { ok: false, status: 422, speech: `${picked.value.name} não tem e-mail cadastrado. Quer marcar sem enviar convite?` };
+    if (!picked.value.email) return { ok: false, status: 422, speech: `${picked.value.label} não tem e-mail cadastrado. Quer marcar sem enviar convite?` };
     guest = picked.value;
   }
   const access = await getAccess(db, nutritionistId);
@@ -1104,7 +1177,7 @@ export async function createEvent(db: Firestore, nutritionistId: string, input: 
   const label = slotLabel(timing.start, tz);
   return {
     ok: true,
-    speech: `Pronto! Marquei ${title} para ${label}${guest ? `, com convite para ${guest.name}` : ''}${online ? '. O link do Meet está no evento da agenda' : ''}.`,
+    speech: `Pronto! Marquei ${title} para ${label}${guest ? `, com convite para ${guest.label}` : ''}${online ? '. O link do Meet está no evento da agenda' : ''}.`,
     event: { title, label, start: toOffsetIso(timing.start, tz), guest: guest?.name || null },
   };
 }
@@ -1122,7 +1195,7 @@ export async function sendEmail(db: Firestore, nutritionistId: string, input: Em
   const picked = pickOne(await loadPeople(db, nutritionistId), input.to, 'de quem vai receber');
   if (!picked.ok) return picked.result;
   const recipient = picked.value;
-  if (!recipient.email) return { ok: false, status: 422, speech: `${recipient.name} não tem e-mail cadastrado.` };
+  if (!recipient.email) return { ok: false, status: 422, speech: `${recipient.label} não tem e-mail cadastrado.` };
   const subject = cleanText(input.subject, 150).replace(/\s+/g, ' ');
   const body = cleanText(input.body, 4000);
   if (!subject) return { ok: false, status: 422, speech: 'Qual é o assunto do e-mail?' };
@@ -1150,7 +1223,7 @@ export async function sendEmail(db: Firestore, nutritionistId: string, input: Em
     return { ok: false, status: 502, speech: 'Não consegui enviar o e-mail agora. Nada foi enviado. Tente de novo em instantes.' };
   }
   await usageRef.set({ day: today, emails: sentToday + 1, updatedAt: now.toISOString() }, { merge: true });
-  return { ok: true, speech: `E-mail enviado para ${recipient.name}.`, email: { to: recipient.name, subject } };
+  return { ok: true, speech: `E-mail enviado para ${recipient.label}.`, email: { to: recipient.name, subject } };
 }
 
 export async function listContacts(db: Firestore, nutritionistId: string): Promise<ActionResult> {

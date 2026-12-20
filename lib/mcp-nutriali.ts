@@ -74,7 +74,7 @@ export function mcpResourceAction(uri: string): { action: string; payload: Recor
 }
 
 const MCP_SUPPORT = 'Você é apoio da nutricionista: organize as informações e aponte o que merece atenção, sem prescrever, diagnosticar ou decidir conduta. Não invente dados: o que as ferramentas não trouxerem, diga que não está registrado.';
-const MCP_PATIENT_ARG = { name: 'paciente', description: 'Nome do paciente.', required: true };
+const MCP_PATIENT_ARG = { name: 'paciente', description: 'Nome ou e-mail do paciente.', required: true };
 
 export const MCP_PROMPTS: McpPromptDef[] = [
   { name: 'preparar_dia', title: 'Preparar o dia', description: 'Agenda de hoje, pedidos de consulta, pendências e quem precisa de atenção.', arguments: [] },

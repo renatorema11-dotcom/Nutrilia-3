@@ -3,7 +3,7 @@
 // na lista dela (lib/nutritionist-actions.ts); mesmo assim o prontuário é conferido de novo antes de ser usado.
 import type { Firestore } from 'firebase-admin/firestore';
 import type { ActionResult } from './google-workspace';
-import { cleanText, joinPt, normalizeName } from './ali-settings';
+import { cleanText, joinPt, normalizeName, personLabels } from './ali-settings';
 import { CLINICAL_COLLECTION, CLINICAL_LISTS, clinicalAvoidTerms, clinicalContextForPlan, loadClinicalProfile } from './clinical-profile';
 import { MEMORY_COLLECTION, memoryForPrompt } from './ali-memory';
 import { NOTES_COLLECTION } from './consultation-notes';
@@ -220,11 +220,15 @@ export async function searchRecords(db: Firestore, nutritionistId: string, input
     const name = doc.data()?.name;
     if (typeof name === 'string' && name.trim()) names.set(doc.id, name.trim());
   }
+  // Nome repetido sai com o e-mail, para ela saber de quem é o registro.
+  const named = patients.docs.filter((doc) => names.has(doc.id));
+  const labels = personLabels(named.map((doc) => ({ name: names.get(doc.id) as string, email: typeof doc.data()?.email === 'string' && doc.data().email.trim() ? doc.data().email.trim() : null })));
+  const labelOf = new Map(named.map((doc, index) => [doc.id, labels[index]]));
 
   const hits: BrainHit[] = [];
   for (const doc of profiles.docs) {
     const d = doc.data() || {};
-    const patientName = typeof d.patientUid === 'string' ? names.get(d.patientUid) : undefined;
+    const patientName = typeof d.patientUid === 'string' ? labelOf.get(d.patientUid) : undefined;
     if (!patientName) continue;
     for (const list of CLINICAL_LISTS) {
       for (const item of Array.isArray(d[list.key]) ? d[list.key] : []) {
@@ -236,7 +240,7 @@ export async function searchRecords(db: Firestore, nutritionistId: string, input
   const noteHits: BrainHit[] = [];
   for (const doc of notes.docs) {
     const d = doc.data() || {};
-    const patientName = typeof d.patientUid === 'string' ? names.get(d.patientUid) : undefined;
+    const patientName = typeof d.patientUid === 'string' ? labelOf.get(d.patientUid) : undefined;
     if (patientName && matches(d.text)) noteHits.push({ kind: 'anotacao', patientName, date: typeof d.createdAt === 'string' ? d.createdAt : null, text: brainSnippet(d.text, words) });
   }
   hits.push(...noteHits.sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))));
@@ -245,13 +249,13 @@ export async function searchRecords(db: Firestore, nutritionistId: string, input
     if (d.kind !== 'followup' || d.status === 'done') continue;
     // Pendência ligada a um paciente que saiu da lista dela fica de fora, como as fichas e anotações dele.
     if (typeof d.patientUid === 'string' && d.patientUid && !names.has(d.patientUid)) continue;
-    const patientName = typeof d.patientUid === 'string' ? names.get(d.patientUid) || null : null;
-    if (matches(d.text) || (patientName && matches(`${patientName} ${d.text}`))) hits.push({ kind: 'pendencia', patientName, date: typeof d.dueDate === 'string' ? d.dueDate : null, text: String(d.text) });
+    const patientName = typeof d.patientUid === 'string' ? labelOf.get(d.patientUid) || null : null;
+    if (matches(d.text) || (patientName && matches(`${names.get(d.patientUid)} ${d.text}`))) hits.push({ kind: 'pendencia', patientName, date: typeof d.dueDate === 'string' ? d.dueDate : null, text: String(d.text) });
   }
   for (const doc of patients.docs) {
     const d = doc.data() || {};
     const name = names.get(doc.id);
-    if (name && (matches(name) || matches(d.objective))) hits.push({ kind: 'paciente', patientName: name, date: null, text: typeof d.objective === 'string' && d.objective.trim() ? `objetivo: ${d.objective.trim()}` : 'paciente da sua lista' });
+    if (name && (matches(name) || matches(d.objective))) hits.push({ kind: 'paciente', patientName: labelOf.get(doc.id) || name, date: null, text: typeof d.objective === 'string' && d.objective.trim() ? `objetivo: ${d.objective.trim()}` : 'paciente da sua lista' });
   }
   for (const doc of memory.docs) {
     const d = doc.data() || {};

@@ -79,6 +79,10 @@ function memFollowupLabel(item: Pick<MemoryFollowup, 'text' | 'patientName' | 'd
   ].filter(Boolean).join(', ');
 }
 
+/** Com nome repetido, a pendência é dita com o e-mail do paciente; o que está gravado continua com o nome. */
+const memWithLabels = (items: MemoryFollowup[], labels?: Map<string, string>) => items
+  .map((item) => ({ ...item, patientName: (item.patientUid && labels?.get(item.patientUid)) || item.patientName }));
+
 /** Junta as frases até o limite do que a Ali fala de uma vez (sempre ao menos uma); o resto vira "E mais N.". */
 function memSpeak(intro: string, sentences: string[], total: number): string {
   let speech = intro;
@@ -107,6 +111,25 @@ function memMatch<T extends { text: string; patientName?: string | null }>(items
     const haystack = ` ${normalizeName(withName && item.patientName ? `${item.text} ${item.patientName}` : item.text)} `;
     return needed.every((word) => haystack.includes(` ${word} `));
   });
+}
+
+/**
+ * O e-mail dito junto da pendência separa os pacientes de mesmo nome. Ele vale inteiro: palavra por palavra, joao@exemplo.com
+ * também caberia em joao.pereira@exemplo.com. Devolve as pendências dessa pessoa e o resto da frase.
+ */
+function memByAddress(items: MemoryFollowup[], said: string, labels?: Map<string, string>): { items: MemoryFollowup[]; said: string } {
+  const flat = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  let rest = flat(said);
+  const owned = items.filter((item) => {
+    const mark = /\(([^()]+)\)$/.exec((item.patientUid && labels?.get(item.patientUid)) || '');
+    if (!mark) return false;
+    const whole = new RegExp(`(?<![a-z0-9._%+-])${flat(mark[1]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_-]|\\.[a-z0-9])`, 'g');
+    if (!whole.test(flat(said))) return false;
+    rest = rest.replace(whole, ' ');
+    return true;
+  });
+  if (!owned.length) return { items, said };
+  return { items: owned, said: normalizeName(rest).split(' ').some((word) => word && !MEM_FILLERS.has(word)) ? rest : '' };
 }
 
 /** "Primeira: …. Segunda: …." com no máximo 3 opções, para a Ali perguntar qual. */
@@ -268,12 +291,12 @@ export async function addFollowup(
 }
 
 /** Pendências abertas para a Ali falar; scope 'due' = só as atrasadas e as de hoje. */
-export async function listFollowups(db: Firestore, nutritionistId: string, input: { patientUid?: string; scope?: unknown }, todayKey: string): Promise<ActionResult> {
+export async function listFollowups(db: Firestore, nutritionistId: string, input: { patientUid?: string; scope?: unknown }, todayKey: string, labels?: Map<string, string>): Promise<ActionResult> {
   const raw = memFields(input);
   const today = memToday(todayKey, new Date());
   const dueOnly = typeof raw.scope === 'string' && MEM_DUE_SCOPES.has(normalizeName(raw.scope));
   const byPatient = memHasValue(raw.patientUid);
-  const open = await loadFollowups(db, nutritionistId, { patientUid: raw.patientUid as string | undefined });
+  const open = memWithLabels(await loadFollowups(db, nutritionistId, { patientUid: raw.patientUid as string | undefined }), labels);
   const list = dueOnly ? open.filter((item) => item.dueDate !== null && item.dueDate <= today) : open;
   const overdue = list.filter((item) => item.dueDate !== null && item.dueDate < today).length;
   const dueToday = list.filter((item) => item.dueDate === today).length;
@@ -299,7 +322,7 @@ export async function listFollowups(db: Firestore, nutritionistId: string, input
 }
 
 /** Marca uma pendência aberta como feita: pelo id (da tela) ou pelas palavras ditas, opcionalmente só entre as de um paciente. */
-export async function completeFollowup(db: Firestore, nutritionistId: string, input: { id?: unknown; text?: unknown; patientUid?: string }, now = new Date()): Promise<ActionResult> {
+export async function completeFollowup(db: Firestore, nutritionistId: string, input: { id?: unknown; text?: unknown; patientUid?: string }, now = new Date(), labels?: Map<string, string>): Promise<ActionResult> {
   const raw = memFields(input);
   const patientUid = memHasValue(raw.patientUid) ? raw.patientUid : undefined;
   const finish = async (ref: DocumentReference, followup: MemoryFollowup): Promise<ActionResult> => {
@@ -321,7 +344,8 @@ export async function completeFollowup(db: Firestore, nutritionistId: string, in
   if (!normalizeName(said) && patientUid === undefined) return { ok: false, status: 422, speech: 'Qual pendência você quer concluir? Diga uma parte do que eu anotei.' };
   const open = await loadFollowups(db, nutritionistId, { patientUid: patientUid as string | undefined });
   if (!open.length) return { ok: false, status: 404, speech: patientUid !== undefined ? 'Não há pendências abertas desse paciente.' : 'Você não tem pendências abertas.' };
-  const found = normalizeName(said) ? memMatch(open, said, true) : open;
+  const mine = memByAddress(open, said, labels);
+  const found = memWithLabels(normalizeName(mine.said) ? memMatch(mine.items, mine.said, true) : mine.items, labels);
   if (!found.length) return { ok: false, status: 404, speech: `Não achei nenhuma pendência aberta com ${memClip(said, 80)}. Qual delas você quer concluir? Se quiser, eu leio a lista.` };
   if (found.length > 1) {
     return { ok: false, status: 409, speech: `Encontrei ${memCount(found.length, 'pendência aberta', 'pendências abertas')}${normalizeName(said) ? ' com essas palavras' : ''}. ${memOptions(found.map((item) => memFollowupLabel(item, null, 80)))} Qual delas você quer concluir?` };

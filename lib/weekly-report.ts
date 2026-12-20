@@ -1,6 +1,7 @@
 // Resumo semanal de cada nutricionista e números de uso da Ali. Somente no servidor.
 // O resumo sai pelo Gmail da própria nutricionista, para ela mesma. Os números de uso não levam dados de pacientes.
 import type { Firestore } from 'firebase-admin/firestore';
+import { personLabels } from './ali-settings';
 import { localDateKey, zonedParts, zonedToDate } from './agenda';
 import { emailLayout, escapeHtml, getAccess, loadSettings, p, sendMail } from './google-workspace';
 import { reportServerError } from './server-alerts';
@@ -19,6 +20,8 @@ export type LastSeenLookup = (uids: string[]) => Promise<Map<string, Date | null
 
 interface WeekPatient {
   name: string;
+  /** O nome ou, quando ele se repete entre os pacientes dela, o nome com o e-mail. */
+  label: string;
   /** Refeições anotadas pela Ali nos últimos 7 dias. */
   meals: number;
   weighed: boolean;
@@ -56,7 +59,8 @@ export async function collectWeek(db: Firestore, nutritionistId: string, lastSee
   // Sem a informação de acesso, o resumo sai sem a lista de sumidos em vez de acusar todo mundo.
   const seen = await lastSeen(docs.map((doc) => doc.id)).catch(() => null);
 
-  const patients = await Promise.all(docs.map(async (doc): Promise<WeekPatient> => {
+  const labels = personLabels(docs.map((doc) => ({ name: String(doc.data().name).trim(), email: typeof doc.data().email === 'string' && doc.data().email.trim() ? doc.data().email.trim() : null })));
+  const patients = await Promise.all(docs.map(async (doc, index): Promise<WeekPatient> => {
     const d = doc.data() || {};
     const logs = await doc.ref.collection('foodLogs').where('loggedAt', '>=', since.toISOString()).get();
     const measurements = (Array.isArray(d.measurements) ? d.measurements : [])
@@ -69,6 +73,7 @@ export async function collectWeek(db: Firestore, nutritionistId: string, lastSee
     const status = d.currentPlan?.status;
     return {
       name: String(d.name).trim(),
+      label: labels[index],
       meals: logs.docs.length,
       weighed: !!last,
       weight: last ? last.weight : null,
@@ -115,7 +120,7 @@ export function weeklyEmail(data: WeekData, displayName: string, now: Date, time
     .sort((a, b) => (b.awayDays ?? Infinity) - (a.awayDays ?? Infinity));
   const drafts = data.patients.filter((patient) => patient.plan === 'draft');
   const noPlan = data.patients.filter((patient) => patient.plan === 'none');
-  const names = (list: WeekPatient[]) => list.map((patient) => escapeHtml(patient.name)).join(', ');
+  const names = (list: WeekPatient[]) => list.map((patient) => escapeHtml(patient.label)).join(', ');
 
   const parts = [
     p(`Olá${displayName ? `, ${escapeHtml(displayName)}` : ''}! Este é o resumo da sua semana no NutriAli, com ${plural(data.patients.length, 'paciente', 'pacientes')}.`),
@@ -125,14 +130,14 @@ export function weeklyEmail(data: WeekData, displayName: string, now: Date, time
       : p('Nenhuma consulta marcada.'),
     heading('Quem registrou nos últimos 7 dias'),
     active.length
-      ? bullets(active.map((patient) => `<strong>${escapeHtml(patient.name)}</strong>: ${[
+      ? bullets(active.map((patient) => `<strong>${escapeHtml(patient.label)}</strong>: ${[
         patient.meals ? `${plural(patient.meals, 'refeição anotada', 'refeições anotadas')} pela Ali` : '', weightNote(patient),
       ].filter(Boolean).join('; ')}`))
       : p('Ninguém anotou refeições pela Ali nem registrou peso nesta semana.'),
   ];
   if (data.seenKnown) {
     parts.push(heading('Quem está sumido'), away.length
-      ? bullets(away.map((patient) => `<strong>${escapeHtml(patient.name)}</strong>: ${patient.neverSeen ? 'ainda não entrou no app' : `${patient.awayDays} dias sem abrir o app`}`))
+      ? bullets(away.map((patient) => `<strong>${escapeHtml(patient.label)}</strong>: ${patient.neverSeen ? 'ainda não entrou no app' : `${patient.awayDays} dias sem abrir o app`}`))
       : p(`Todos os pacientes abriram o app nos últimos ${AWAY_DAYS} dias.`));
   }
   if (drafts.length || noPlan.length) {

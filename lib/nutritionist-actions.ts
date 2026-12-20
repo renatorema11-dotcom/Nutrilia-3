@@ -52,8 +52,9 @@ export interface ActionDef {
 
 // ───────────── Campos que se repetem ─────────────
 
-const PATIENT: ActionParam = { type: 'string', description: 'Nome do paciente, como a nutricionista falou.' };
-const PATIENT_OPTIONAL: ActionParam = { type: 'string', description: 'Nome do paciente (opcional): quando vier, os dados que faltarem saem do prontuário dele.' };
+const PATIENT: ActionParam = { type: 'string', description: 'Nome do paciente, como a nutricionista falou, ou o e-mail dele. Com nomes repetidos, mande o nome e o e-mail juntos (Ana Souza ana@exemplo.com) ou, para quem não tem e-mail, o nome e "sem e-mail". Uma pessoa por vez.' };
+const PATIENT_IF_ANY: ActionParam = { type: 'string', description: 'Nome ou e-mail do paciente (opcional).' };
+const PATIENT_OPTIONAL: ActionParam = { type: 'string', description: 'Nome ou e-mail do paciente (opcional): quando vier, os dados que faltarem saem do prontuário dele.' };
 const DATE: ActionParam = { type: 'string', description: 'Data no formato AAAA-MM-DD.' };
 const TIME: ActionParam = { type: 'string', description: 'Hora no formato HH:MM, de 00:00 a 23:59.' };
 const FORCE_BUSY: ActionParam = { type: 'boolean', description: 'true só quando ela mandou marcar mesmo já tendo outro compromisso no horário.' };
@@ -62,12 +63,12 @@ const HEIGHT: ActionParam = { type: 'number', description: 'Altura em centímetr
 const AGE: ActionParam = { type: 'integer', description: 'Idade em anos.' };
 const GRAMS: ActionParam = { type: 'number', description: 'Quantidade em gramas (sem dizer, vale 100).' };
 
-type PatientRef = { uid: string; name: string };
+type PatientRef = { uid: string; name: string; label?: string };
 
 /** Acha o paciente pelo nome falado, na lista dela; nome que não aponta para uma pessoa só vira pergunta da Ali. */
 async function withPatient(ctx: ActionContext, spoken: unknown, run: (patient: PatientRef) => Promise<ActionResult> | ActionResult): Promise<ActionResult> {
   const picked = await assistant.findPatient(ctx.db, ctx.uid, spoken);
-  return picked.ok ? run(picked.value) : picked.result;
+  return picked.ok ? assistant.sayWho(await run(picked.value), picked.value) : picked.result;
 }
 
 /** Paciente opcional: sem nome, a ação vale para a nutricionista em geral (ou só com os números que ela disser). */
@@ -91,8 +92,8 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
   // Pacientes e prontuário
   {
     name: 'list_patients', kind: 'read', title: 'Listar pacientes',
-    description: 'Lista os pacientes da nutricionista ou procura um pelo nome.',
-    params: { search: { type: 'string', description: 'Nome ou parte do nome (opcional).' } }, required: [],
+    description: 'Lista os pacientes da nutricionista ou procura um pelo nome ou pelo e-mail. Quando o nome se repete, traz também o e-mail de cada um.',
+    params: { search: { type: 'string', description: 'Nome, parte do nome ou e-mail (opcional).' } }, required: [],
     run: (ctx, p) => assistant.listPatients(ctx.db, ctx.uid, p.search),
   },
   {
@@ -104,7 +105,7 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
   {
     name: 'get_consultation_brief', kind: 'read', title: 'Resumo antes da consulta',
     description: 'Resumo para ler antes da consulta: peso e meta, registros das últimas duas semanas, plano, pendências, alertas da ficha e a última anotação. Sem nome, usa a próxima consulta marcada.',
-    params: { patientName: { type: 'string', description: 'Nome do paciente (opcional).' } }, required: [],
+    params: { patientName: PATIENT_IF_ANY }, required: [],
     run: (ctx, p) => assistant.consultationBrief(ctx.db, ctx.uid, p.patientName, ctx.lastSeen),
   },
   {
@@ -248,7 +249,7 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
     params: {
       title: { type: 'string', description: 'Título do compromisso.' }, date: DATE, time: TIME,
       durationMinutes: { type: 'integer', description: 'Duração em minutos, de 15 a 480 (sem dizer, vale 60).' },
-      guest: { type: 'string', description: 'Convidado: nome de um paciente ou de um contato salvo (opcional).' },
+      guest: { type: 'string', description: 'Convidado: nome ou e-mail de um paciente ou de um contato salvo (opcional).' },
       online: { type: 'boolean', description: 'true para criar link do Meet.' },
       notes: { type: 'string', description: 'Descrição (opcional).' },
       force: FORCE_BUSY,
@@ -267,7 +268,7 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
     name: 'send_email', kind: 'write', title: 'Enviar e-mail', external: true,
     description: 'Envia um e-mail pelo Gmail da nutricionista. Só para pacientes dela e contatos salvos na Minha Ali.',
     params: {
-      to: { type: 'string', description: 'Nome do paciente ou do contato salvo que vai receber.' },
+      to: { type: 'string', description: 'Nome ou e-mail do paciente ou do contato salvo que vai receber. Endereço que não está cadastrado é recusado.' },
       subject: { type: 'string', description: 'Assunto.' },
       body: { type: 'string', description: 'Texto do e-mail.' },
     }, required: ['to', 'subject', 'body'],
@@ -284,7 +285,7 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
     description: 'Cria uma planilha no Google Planilhas da nutricionista e manda o link para o e-mail dela.',
     params: {
       sheet: { type: 'string', description: 'Qual planilha.', options: ['patients', 'weights', 'plan', 'agenda'] },
-      patientName: { type: 'string', description: 'Nome do paciente (para weights e plan).' },
+      patientName: { type: 'string', description: 'Nome ou e-mail do paciente (para weights e plan).' },
       draft: { type: 'boolean', description: 'true para usar o rascunho do plano em vez do plano aprovado (só para plan).' },
       date: { type: 'string', description: 'Primeiro dia da agenda, AAAA-MM-DD (só para agenda).' },
       days: { type: 'integer', description: 'Quantos dias de agenda, de 1 a 31 (só para agenda).' },
@@ -315,17 +316,17 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
     name: 'list_followups', kind: 'read', title: 'Pendências',
     description: 'Lê as pendências e os lembretes abertos da nutricionista, de todos ou de um paciente.',
     params: {
-      patientName: { type: 'string', description: 'Nome do paciente (opcional).' },
+      patientName: PATIENT_IF_ANY,
       scope: { type: 'string', description: 'due = só as atrasadas e as de hoje (opcional).', options: ['all', 'due'] },
     }, required: [],
-    run: (ctx, p) => withOptionalPatient(ctx, p.patientName, async (patient) => memory.listFollowups(ctx.db, ctx.uid, { ...(patient ? { patientUid: patient.uid } : {}), scope: p.scope }, await todayOf(ctx))),
+    run: (ctx, p) => withOptionalPatient(ctx, p.patientName, async (patient) => memory.listFollowups(ctx.db, ctx.uid, { ...(patient ? { patientUid: patient.uid } : {}), scope: p.scope }, await todayOf(ctx), await assistant.patientLabels(ctx.db, ctx.uid))),
   },
   {
     name: 'add_followup', kind: 'write', title: 'Anotar uma pendência',
     description: 'Anota uma pendência ou lembrete para a nutricionista, ligada ou não a um paciente. Exemplo: "cobrar o exame de sangue da Ana até sexta".',
     params: {
       text: { type: 'string', description: 'O que ficou pendente, em uma frase curta.' },
-      patientName: { type: 'string', description: 'Nome do paciente (opcional).' },
+      patientName: PATIENT_IF_ANY,
       dueDate: { type: 'string', description: 'Prazo no formato AAAA-MM-DD (opcional).' },
     }, required: ['text'],
     run: (ctx, p) => withOptionalPatient(ctx, p.patientName, async (patient) => memory.addFollowup(ctx.db, ctx.uid, patient, { text: p.text, dueDate: p.dueDate }, await todayOf(ctx), 'ali')),
@@ -333,8 +334,8 @@ export const NUTRITIONIST_ACTIONS: ActionDef[] = [
   {
     name: 'complete_followup', kind: 'write', title: 'Concluir uma pendência',
     description: 'Marca uma pendência como resolvida.',
-    params: { text: { type: 'string', description: 'Palavras da pendência resolvida.' }, patientName: { type: 'string', description: 'Nome do paciente (opcional).' } }, required: ['text'],
-    run: (ctx, p) => withOptionalPatient(ctx, p.patientName, (patient) => memory.completeFollowup(ctx.db, ctx.uid, { text: p.text, ...(patient ? { patientUid: patient.uid } : {}) })),
+    params: { text: { type: 'string', description: 'Palavras da pendência resolvida.' }, patientName: PATIENT_IF_ANY }, required: ['text'],
+    run: (ctx, p) => withOptionalPatient(ctx, p.patientName, async (patient) => memory.completeFollowup(ctx.db, ctx.uid, { text: p.text, ...(patient ? { patientUid: patient.uid } : {}) }, new Date(), await assistant.patientLabels(ctx.db, ctx.uid))),
   },
   {
     name: 'search_records', kind: 'read', title: 'Procurar nos registros',
