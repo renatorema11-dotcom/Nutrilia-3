@@ -57,6 +57,9 @@ async function test(name, options, status, inspect = () => {}) {
       events.push(['findPatient', uid, spoken]);
       return spoken === 'Ninguém' ? { ok: false, result: { ok: false, status: 404, speech: 'Não encontrei ninguém com o nome Ninguém.' } } : { ok: true, value: { uid: 'p-ana', name: 'Ana' } };
     },
+    // Com nome repetido, a resposta diz também o e-mail (testado em tests/nutri-assistant.cjs).
+    patientLabels: async () => new Map(),
+    sayWho: (result, person) => (person.label ? { ...result, speech: result.speech.replace(person.name, person.label) } : result),
     ...options.assistant,
   };
   // Módulos do segundo cérebro de mentira: registram quem foi chamado e com o quê.

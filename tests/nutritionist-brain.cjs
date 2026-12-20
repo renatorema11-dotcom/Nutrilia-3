@@ -138,6 +138,15 @@ async function check(name, fn) { await fn(); count++; }
     assert.equal(outra.total, 0);
   });
 
+  await check('busca: com nome repetido, o registro diz de qual e-mail é', async () => {
+    store.set('patients/p-joao2', { name: 'João Pereira', email: 'joao2@exemplo.com', nutritionistId: NUTRI, objective: 'Ganho de massa' });
+    const insonia = plain(await call("searchRecords(db, 'nutri-1', { query: 'insonia' }, 'America/Sao_Paulo')"));
+    assert.equal(insonia.results[0].patientName, 'João Pereira (sem e-mail)');
+    const massa = plain(await call("searchRecords(db, 'nutri-1', { query: 'massa' }, 'America/Sao_Paulo')"));
+    assert.equal(massa.results[0].patientName, 'João Pereira (joao2@exemplo.com)');
+    store.delete('patients/p-joao2');
+  });
+
   await check('busca: só palavras vazias pede outra palavra; nada achado explica que é por palavra', async () => {
     assert.equal((await call("searchRecords(db, 'nutri-1', { query: 'de quem' }, 'America/Sao_Paulo')")).status, 422);
     const nada = plain(await call("searchRecords(db, 'nutri-1', { query: 'celíaca' }, 'America/Sao_Paulo')"));

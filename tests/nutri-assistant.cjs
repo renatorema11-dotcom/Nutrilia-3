@@ -45,6 +45,115 @@ context.now = NOW;
     assert.deepEqual(names('de'), []);
   });
 
+  await check('e-mail separa quem tem o mesmo nome: sozinho, com o nome junto, por extenso e incompleto', async () => {
+    context.people = [
+      { name: 'Renato Gabriel Lopes', email: 'renatore@exemplo.com' }, { name: 'RENATO GABRIEL LOPES', email: 'Renato.Lopes@exemplo.com' },
+      { name: 'Renato Gabriel Lopes', email: null }, { name: 'Paciente Teste', email: 'renatorema10@exemplo.com' }, { name: 'Ana Souza', email: 'ana@exemplo.com' },
+    ];
+    const match = (spoken) => { context.spoken = spoken; return JSON.parse(run('JSON.stringify(matchPeople(people, spoken))')); };
+    const emails = (spoken) => match(spoken).matches.map((x) => x.email);
+    assert.equal(emails('Renato Gabriel').length, 3);
+    assert.deepEqual(emails('renatore@exemplo.com'), ['renatore@exemplo.com']);
+    assert.deepEqual(emails('RENATORE@EXEMPLO.COM.'), ['renatore@exemplo.com']);
+    assert.deepEqual(emails('Renato Gabriel (renatore@exemplo.com)'), ['renatore@exemplo.com']);
+    assert.deepEqual(emails('o paciente com o e-mail renato ponto lopes arroba exemplo ponto com'), ['Renato.Lopes@exemplo.com']);
+    assert.deepEqual(emails('renatore @ exemplo.com'), ['renatore@exemplo.com']);
+    assert.deepEqual(emails('renatore@exemplo'), ['renatore@exemplo.com']);
+    assert.deepEqual(match('Renato Gabriel sem e-mail').matches, [{ name: 'Renato Gabriel Lopes', email: null }]);
+    // E-mail que não está na lista nunca vira busca por nome, e pedaço de endereço não acha ninguém.
+    assert.deepEqual(emails('Renato Gabriel outro@exemplo.com'), []);
+    assert.deepEqual(emails('rema10@exemplo.com'), []);
+    assert.deepEqual(emails('renatore@exemplo.com.br'), []);
+    // Nome que não é o do cadastro com esse e-mail: volta o cadastro, marcado para confirmar.
+    assert.deepEqual(match('Renato Gabriel renatorema10@exemplo.com'), { matches: [{ name: 'Paciente Teste', email: 'renatorema10@exemplo.com' }], email: 'renatorema10@exemplo.com', otherName: 'renato gabriel', several: null });
+    assert.equal(match('paciente renatorema10@exemplo.com').otherName, null);
+  });
+
+  await check('e-mail falado: acento, "underline", "traço", endereço cortado e dois e-mails', async () => {
+    context.people = [
+      { name: 'João Pereira', email: 'joao@exemplo.com' }, { name: 'João Pereira', email: 'joao.pereira@exemplo.com' },
+      { name: 'Ana Souza', email: 'ana_souza@exemplo.com' }, { name: 'Ana Paula Souza', email: 'ana@exemplo.com' }, { name: 'Bia Lima', email: 'bia-lima@exemplo.com' },
+      { name: 'Maria Silva', email: 'maria@globo.exemplo' }, { name: 'Agência Arroba', email: 'oi@agencia.exemplo' }, { name: 'Ana Souza Lima', email: null },
+    ];
+    const match = (spoken) => { context.spoken = spoken; return JSON.parse(run('JSON.stringify(matchPeople(people, spoken))')); };
+    const emails = (spoken) => match(spoken).matches.map((x) => x.email);
+    assert.deepEqual(emails('João Pereira joão@exemplo.com'), ['joao@exemplo.com']);
+    assert.deepEqual(emails('joão arroba exemplo ponto com'), ['joao@exemplo.com']);
+    assert.deepEqual(emails('Ana Souza ana underline souza arroba exemplo ponto com'), ['ana_souza@exemplo.com']);
+    assert.deepEqual(emails('bia traço lima arroba exemplo ponto com'), ['bia-lima@exemplo.com']);
+    // Endereço cortado nunca escolhe alguém de outro provedor.
+    for (const cut of ['maria@g', 'maria@', 'maria arroba g mail ponto com', 'maria arroba g', 'maria arroba', 'maria@gmail.com']) assert.deepEqual(emails(cut), [], cut);
+    assert.deepEqual(emails('maria@globo'), ['maria@globo.exemplo']);
+    // O nome é de uma pessoa e o e-mail é de outra, ainda que os nomes se pareçam: volta para confirmar.
+    assert.equal(match('Ana Souza ana@exemplo.com').otherName, 'ana souza');
+    assert.equal(match('Ana Paula ana@exemplo.com').otherName, null);
+    // Dois e-mails: ninguém é escolhido sozinho.
+    assert.deepEqual(match('joao@exemplo.com e joao.pereira@exemplo.com').several, ['joao@exemplo.com', 'joao.pereira@exemplo.com']);
+    // "sem e-mail" só vale para quem tem exatamente esse nome; parecido não serve.
+    for (const none of ['Ana Souza sem e-mail', 'Ana Souza que não tem e-mail']) assert.deepEqual(match(none).matches, [], none);
+    for (const lima of ['Ana Souza Lima sem e-mail cadastrado', 'Ana Souza Lima, que não tem e-mail', 'Ana Souza Lima (sem e-mail)']) assert.deepEqual(match(lima).matches, [{ name: 'Ana Souza Lima', email: null }], lima);
+    // Nome com a palavra "arroba" continua sendo nome.
+    assert.deepEqual(emails('Agência Arroba'), ['oi@agencia.exemplo']);
+    assert.deepEqual(emails('Agência Arroba oi@agencia.exemplo'), ['oi@agencia.exemplo']);
+    context.people = [{ name: 'Clínica Arroba Saúde Ltda', email: 'oi@clinica.exemplo' }];
+    for (const name of ['Clínica Arroba Saúde', 'a Clínica Arroba Saúde Ltda']) assert.deepEqual(emails(name), ['oi@clinica.exemplo'], name);
+  });
+
+  await check('"da", "de" e inicial separam pessoas: ninguém é trocado por quem tem o nome parecido', async () => {
+    const match = (people, spoken) => { context.people = people; context.spoken = spoken; return JSON.parse(run('JSON.stringify(matchPeople(people, spoken))')); };
+    const p = (name, email = null) => ({ name, email });
+    const com = p('Maria da Silva', 'm1@exemplo.com'), sem = p('Maria da Silva'), parecida = p('Maria Silva'), outra = p('Maria Eduarda da Silva');
+    for (const said of ['Maria da Silva sem e-mail', 'Maria da Silva (sem e-mail)', 'a paciente Maria da Silva que não tem e-mail']) {
+      assert.deepEqual(match([com, sem, parecida, outra], said).matches, [sem], said);
+      assert.deepEqual(match([com, parecida, outra], said).matches, [], said); // a única Maria da Silva tem e-mail
+    }
+    assert.deepEqual(match([p('José A. Lima', 'ja@exemplo.com'), p('José E. Lima')], 'José A. Lima sem e-mail').matches, []);
+    assert.deepEqual(match([p('Paciente Teste', 't@exemplo.com'), p('Ana Teste')], 'Paciente Teste sem e-mail').matches, []);
+    assert.deepEqual(match([com, p('Ana Prado')], 'Ana sem e-mail').matches, [p('Ana Prado')]);
+    // Nome de uma com o e-mail da outra: confirma antes, nos dois sentidos.
+    const silva = p('Maria Silva', 'm2@exemplo.com');
+    assert.equal(match([com, silva], 'Maria da Silva m2@exemplo.com').otherName, 'maria silva');
+    assert.equal(match([com, silva], 'Maria Silva m1@exemplo.com').otherName, 'maria silva');
+    assert.equal(match([p('José A. Lima', 'ja@exemplo.com'), p('José E. Lima', 'je@exemplo.com')], 'José A. Lima je@exemplo.com').otherName, 'jose lima');
+    for (const ok of ['Maria da Silva m1@exemplo.com', 'para a Maria da Silva, m1@exemplo.com']) assert.deepEqual(match([com, silva], ok), { matches: [com], email: 'm1@exemplo.com', otherName: null, several: null }, ok);
+    const gabriel = p('Gabriel Souza', 'gs@exemplo.com'), gabriela = p('Gabriela Lima', 'gabi@exemplo.com');
+    assert.equal(match([gabriel, gabriela], 'Gabriel gabi@exemplo.com').otherName, 'gabriel');
+    assert.deepEqual(match([gabriela, com], 'Gabriel gabi@exemplo.com').matches, [gabriela]); // a voz cortou o fim, e não há outro Gabriel
+    assert.equal(match([gabriela, com], 'Gabriel gabi@exemplo.com').otherName, null);
+    // Nome salvo com o perfil da rede social.
+    const fit = p('Academia Fit @academiafit', 'oi@academia.exemplo');
+    for (const said of ['Academia Fit @academiafit', 'a Academia Fit @academiafit', 'Academia Fit', 'oi@academia.exemplo']) assert.deepEqual(match([fit, com], said).matches, [fit], said);
+    // Só existe uma, e ela disse o nome sem a preposição: continua valendo.
+    assert.equal(match([com], 'Maria Silva m1@exemplo.com').otherName, null);
+    // Endereço separado pela voz: na dúvida, pergunta; com o nome inteiro ou só o e-mail, não há dúvida.
+    const junto = p('Ana Souza', 'anasouza@exemplo.com'), curto = p('Ana Souza', 'souza@exemplo.com');
+    assert.deepEqual(match([junto, curto], 'ana souza arroba exemplo ponto com').matches, [curto, junto]);
+    for (const ok of ['souza@exemplo.com', 'Ana Souza souza@exemplo.com', 'Ana Souza (souza@exemplo.com)']) assert.deepEqual(match([junto, curto], ok).matches, [curto], ok);
+    assert.deepEqual(match([junto], 'ana souza arroba exemplo ponto com'), { matches: [junto], email: 'anasouza@exemplo.com', otherName: 'ana', several: null });
+    // Nome sem letra latina não vira "igual a todos".
+    const li = p('李雷', 'li@exemplo.com');
+    for (const none of ['王芳', '?', '...']) assert.deepEqual(match([li], none).matches, [], none);
+    assert.deepEqual(match([li], '李雷').matches, [li]);
+    context.people = [li, p('王芳', 'w@exemplo.com')];
+    assert.deepEqual(JSON.parse(run('JSON.stringify(personLabels(people))')), ['李雷', '王芳']);
+  });
+
+  await check('toda opção que a Ali oferece, devolvida como veio, chega na mesma pessoa', async () => {
+    const names = ['Maria da Silva', 'Maria Silva', 'Maria Eduarda da Silva', 'José A. Lima', 'José E. Lima', 'Paciente Teste', 'Teste', 'Ana Souza', 'Ana de Souza', 'Ana'];
+    const emails = [null, 'ana@exemplo.com', 'souza@exemplo.com', 'anasouza@exemplo.com', 'ana.souza@exemplo.com', 'souza.ana@exemplo.com', 'maria@exemplo.com', 'silva@exemplo.com', 'maria_silva@exemplo.com'];
+    let seed = 7;
+    const pick = (list) => list[(seed = (seed * 1103515245 + 12345) % 2147483648) % list.length];
+    for (let round = 0; round < 1500; round++) {
+      const people = Array.from({ length: 2 + (round % 5) }, () => ({ name: pick(names), email: pick(emails) }));
+      context.people = people;
+      const results = JSON.parse(run('JSON.stringify(personLabels(people).map((label) => ({ label, found: matchPeople(people, label) })))'));
+      results.forEach(({ label, found }, index) => {
+        const same = people.filter((x) => x.name === people[index].name && (label === x.name || x.email === people[index].email));
+        assert.deepEqual([found.matches, found.otherName], [same, null], `${label} em ${JSON.stringify(people)}`);
+      });
+    }
+  });
+
   await check('contatos: só nome e e-mail válidos, sem repetir', async () => {
     context.raw = [{ name: ' Lab  Vida ', email: 'Contato@LabVida.exemplo' }, { name: 'Repetido', email: 'contato@labvida.exemplo' }, { name: 'Sem e-mail', email: 'nada' }, { name: '', email: 'a@b.co' }, 'texto'];
     assert.deepEqual(JSON.parse(run('JSON.stringify(sanitizeContacts(raw))')), [{ name: 'Lab Vida', email: 'contato@labvida.exemplo' }]);
@@ -75,6 +184,96 @@ context.now = NOW;
     const summary = await call('patientSummary', 'Ana Souza');
     assert.match(summary.speech, /objetivo Emagrecimento; peso atual 72.4 quilos, meta 65 quilos; plano aprovado; próxima consulta não agendada; tem e-mail cadastrado/);
     assert.equal((await call('patientSummary', 'Marcos')).status, 404);
+  });
+
+  await check('pacientes com o mesmo nome: a Ali mostra os e-mails, aceita o e-mail e nunca escolhe sozinha', async () => {
+    const twins = { 'p-r1': 'renatore@exemplo.com', 'p-r2': 'renato.lopes@exemplo.com', 'p-r3': 'renatorema10@exemplo.com', 'p-r4': 'renatorema10@exemplo.com' };
+    for (const [id, email] of Object.entries(twins)) store.set(`patients/${id}`, { name: 'Renato Gabriel', email, nutritionistId: NUTRI, objective: id });
+    store.set('patients/p-fora', { name: 'Renato Gabriel', email: 'fora@exemplo.com', nutritionistId: 'nutri-2' });
+    const asked = await call('patientSummary', 'Renato Gabriel');
+    assert.equal(asked.status, 409);
+    assert.match(asked.speech, /renatore@exemplo\.com/);
+    assert.match(asked.speech, /Qual é o e-mail da pessoa certa\?$/);
+    assert.ok(!asked.speech.includes('fora@exemplo.com'));
+    const listed = await call('listPatients', 'Renato Gabriel');
+    assert.deepEqual(Array.from(listed.patients, (x) => x.email).sort(), Object.values(twins).sort());
+    assert.equal((await call('patientSummary', 'renato.lopes@exemplo.com')).patient.objective, 'p-r2');
+    assert.equal((await call('patientSummary', 'Renato Gabriel, renatore@exemplo.com')).patient.objective, 'p-r1');
+    // Mesmo nome e mesmo e-mail: só arrumando o cadastro.
+    const equal = await call('patientSummary', 'renatorema10@exemplo.com');
+    assert.equal(equal.status, 409);
+    assert.match(equal.speech, /2 cadastros com o mesmo nome e o mesmo e-mail/);
+    assert.match(equal.speech, /confira um por um antes de excluir/);
+    const two = await call('patientSummary', 'renatore@exemplo.com e renato.lopes@exemplo.com');
+    assert.equal(two.status, 422);
+    assert.match(two.speech, /uma pessoa por vez/);
+    // A resposta de quem tem o nome repetido diz o e-mail, para ela ver em qual cadastro foi.
+    assert.match((await call('patientSummary', 'renatore@exemplo.com')).speech, /^Renato Gabriel \(renatore@exemplo\.com\): objetivo/);
+    context.who = { name: 'Maria', label: 'Maria (maria1@exemplo.com)' };
+    assert.equal(run("sayWho({ ok: true, speech: 'Incluí biscoito Maria nas aversões de Maria.' }, who)").speech, 'Incluí biscoito Maria nas aversões de Maria. Cadastro usado: Maria (maria1@exemplo.com).');
+    assert.equal(run("sayWho({ ok: true, speech: 'Quer que eu monte um?' }, who)").speech, 'Cadastro usado: Maria (maria1@exemplo.com). Quer que eu monte um?');
+    for (const same of ["{ ok: false, speech: 'Quer marcar mesmo assim?' }", "{ ok: true, speech: 'Recado enviado para Maria (maria1@exemplo.com).' }"]) assert.deepEqual(run(`JSON.stringify(sayWho(${same}, who))`), run(`JSON.stringify(${same})`));
+    assert.equal(run("sayWho({ ok: true, speech: 'Anotado para Maria.' }, { name: 'Maria', label: 'Maria' })").speech, 'Anotado para Maria.');
+    assert.deepEqual(JSON.parse(await run("patientLabels(db, 'nutri-1').then((map) => JSON.stringify(Object.fromEntries(map)))")), { 'p-r1': 'Renato Gabriel (renatore@exemplo.com)', 'p-r2': 'Renato Gabriel (renato.lopes@exemplo.com)', 'p-r3': 'Renato Gabriel (renatorema10@exemplo.com)', 'p-r4': 'Renato Gabriel (renatorema10@exemplo.com)' });
+    // Pedido de consulta, atenção e resumo da semana também separam.
+    store.set('appointmentRequests/req-r2', { nutritionistId: NUTRI, patientUid: 'p-r2', patientName: 'Renato Gabriel', preferredDate: 'quinta', status: 'pending', createdAt: '2026-10-12T12:00:00.000Z' });
+    const requests = await call('listAppointmentRequests', undefined);
+    assert.match(requests.speech, /Renato Gabriel \(renato\.lopes@exemplo\.com\), com preferência por quinta/);
+    context.nobodySeen = async () => new Map();
+    assert.match(JSON.stringify((await run("attentionList(db, 'nutri-1', nobodySeen, now)")).attention), /Renato Gabriel \(renato\.lopes@exemplo\.com\)/);
+    assert.match(JSON.stringify((await run("weekSummary(db, 'nutri-1', nobodySeen, now)")).summary.noPlan), /Renato Gabriel \(renatore@exemplo\.com\)/);
+    store.delete('appointmentRequests/req-r2');
+    // Nome escrito de dois jeitos, com o mesmo e-mail: é o aviso de repetido, e não uma pergunta sem saída.
+    store.set('patients/p-j1', { name: 'José Lima', email: 'j@exemplo.com', nutritionistId: NUTRI });
+    store.set('patients/p-j2', { name: 'Jose  Lima', email: 'J@exemplo.com', nutritionistId: NUTRI });
+    assert.match((await call('patientSummary', 'José Lima')).speech, /mesmo nome e o mesmo e-mail/);
+    // Dois com o mesmo nome e sem e-mail podem ser pessoas diferentes: nada de mandar excluir.
+    for (const id of ['p-j1', 'p-j2']) store.set(`patients/${id}`, { name: 'José Lima', nutritionistId: NUTRI, objective: id });
+    const noEmail = await call('patientSummary', 'José Lima');
+    assert.match(noEmail.speech, /nenhum deles tem e-mail/);
+    assert.ok(!/exclu/i.test(noEmail.speech));
+    // Um com e-mail e outro sem: os dois podem ser escolhidos.
+    store.set('patients/p-j1', { name: 'José Lima', email: 'j@exemplo.com', nutritionistId: NUTRI, objective: 'p-j1' });
+    assert.match((await call('patientSummary', 'José Lima')).speech, /Qual é o e-mail da pessoa certa\? Se for quem está sem e-mail, é só dizer\.$/);
+    assert.equal((await call('patientSummary', 'José Lima sem e-mail')).patient.objective, 'p-j2');
+    assert.equal((await call('patientSummary', 'José Lima j@exemplo.com')).patient.objective, 'p-j1');
+    for (const id of ['p-j1', 'p-j2']) store.delete(`patients/${id}`);
+    // Mesmo e-mail em nomes diferentes (mãe e filha): quem separa é o nome.
+    store.set('patients/p-mae', { name: 'Rita Prado', email: 'familia@exemplo.com', nutritionistId: NUTRI, objective: 'mae' });
+    store.set('patients/p-filha', { name: 'Lia Prado', email: 'familia@exemplo.com', nutritionistId: NUTRI, objective: 'filha' });
+    assert.match((await call('patientSummary', 'familia@exemplo.com')).speech, /Lia Prado e Rita Prado\. Qual delas\?$/);
+    assert.equal((await call('patientSummary', 'Lia familia@exemplo.com')).patient.objective, 'filha');
+    for (const id of ['p-mae', 'p-filha']) store.delete(`patients/${id}`);
+    // E-mail de outra nutricionista não existe para ela.
+    assert.equal((await call('patientSummary', 'fora@exemplo.com')).status, 404);
+    // Nome trocado: pergunta antes de agir, e não marca nada.
+    const before = google.created;
+    const swapped = await call('scheduleConsultation', { patientName: 'Ana Souza renatore@exemplo.com', date: '2026-10-15', time: '14h' }, ', now');
+    assert.equal(swapped.status, 409);
+    assert.match(swapped.speech, /está no nome de Renato Gabriel\. É essa pessoa\?/);
+    assert.equal(google.created, before);
+    // Sem nome repetido, a lista continua sem e-mails.
+    for (const id of Object.keys(twins)) store.delete(`patients/${id}`);
+    store.delete('patients/p-fora');
+    const plain = await call('listPatients', undefined);
+    assert.equal(plain.patients.length, 3);
+    assert.ok(!JSON.stringify(plain).includes('@'));
+    // E-mail para endereço que não está cadastrado é recusado.
+    const sent = google.sent.length;
+    const unknown = await call('sendEmail', { to: 'qualquer@exemplo.com', subject: 'Oi', body: 'Teste' }, ', now');
+    assert.equal(unknown.status, 404);
+    assert.equal(google.sent.length, sent);
+    const saved = store.get(`nutritionistSettings/${NUTRI}`);
+    store.set(`nutritionistSettings/${NUTRI}`, { ...saved, contacts: [...saved.contacts, { name: 'Ana Souza', email: 'ana@exemplo.com' }] });
+    for (const to of ['Ana Souza', 'ana@exemplo.com', 'Ana Souza ana@exemplo.com']) {
+      const mail = await call('sendEmail', { to, subject: 'Oi', body: 'Teste' }, ', now');
+      assert.equal(mail.ok, true, to);
+      assert.equal(mail.speech, 'E-mail enviado para Ana Souza.');
+    }
+    assert.deepEqual(google.sent.slice(sent).map((m) => m.to), ['ana@exemplo.com', 'ana@exemplo.com', 'ana@exemplo.com']);
+    store.set(`nutritionistSettings/${NUTRI}`, saved);
+    store.delete(`aliUsage/${NUTRI}`);
+    google.sent.length = 0;
   });
 
   await check('marcar consulta: cria na agenda, registra para os lembretes e avisa só o paciente', async () => {

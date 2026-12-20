@@ -30,6 +30,8 @@ function setup(options = {}) {
     listPatients: done('listPatients', { patients: [{ name: 'Ana' }] }),
     sendEmail: done('sendEmail', { email: { to: 'Ana' } }),
     findPatient: async (_db, uid, spoken) => { events.push(['findPatient', uid, spoken]); return { ok: true, value: { uid: 'p-ana', name: 'Ana' } }; },
+    patientLabels: async () => new Map(),
+    sayWho: (result) => result,
     listContacts: async () => { throw new Error('detalhe interno do banco'); },
     ...options.assistant,
   }, { get: (target, fn) => target[fn] || done(String(fn)) });

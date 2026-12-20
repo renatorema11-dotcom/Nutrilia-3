@@ -55,9 +55,9 @@ context.lastSeen = async (uids) => new Map(uids.flatMap((uid) => (
   await check('junta só os pacientes dela, as refeições e pesos dos últimos 7 dias e as consultas dos próximos 7', async () => {
     const data = JSON.parse(JSON.stringify(await run("collectWeek(db, 'nutri-1', lastSeen, now, 'America/Sao_Paulo')")));
     assert.deepEqual(data.patients.map((patient) => patient.name), ['Ana Souza', 'Bia Lima', 'Caio Reis', 'João <b>Pereira</b>']);
-    assert.deepEqual(data.patients[0], { name: 'Ana Souza', meals: 3, weighed: true, weight: 72.4, change: -0.6, awayDays: 1, neverSeen: false, plan: 'approved' });
-    assert.deepEqual(data.patients[1], { name: 'Bia Lima', meals: 0, weighed: false, weight: null, change: null, awayDays: null, neverSeen: true, plan: 'none' });
-    assert.deepEqual(data.patients[3], { name: 'João <b>Pereira</b>', meals: 0, weighed: false, weight: null, change: null, awayDays: 12, neverSeen: false, plan: 'draft' });
+    assert.deepEqual(data.patients[0], { name: 'Ana Souza', label: 'Ana Souza', meals: 3, weighed: true, weight: 72.4, change: -0.6, awayDays: 1, neverSeen: false, plan: 'approved' });
+    assert.deepEqual(data.patients[1], { name: 'Bia Lima', label: 'Bia Lima', meals: 0, weighed: false, weight: null, change: null, awayDays: null, neverSeen: true, plan: 'none' });
+    assert.deepEqual(data.patients[3], { name: 'João <b>Pereira</b>', label: 'João <b>Pereira</b>', meals: 0, weighed: false, weight: null, change: null, awayDays: 12, neverSeen: false, plan: 'draft' });
     assert.deepEqual(data.appointments.map((a) => `${a.date} ${a.time} ${a.patientName}`), ['2026-10-12 09:30 João <b>Pereira</b>', '2026-10-13 14:00 Ana Souza']);
     assert.equal(data.seenKnown, true);
   });

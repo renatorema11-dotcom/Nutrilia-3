@@ -330,6 +330,39 @@ async function check(name, fn) {
     assert.equal(store.get(`aliMemory/${examId}`).doneAt, doneAt);
   });
 
+  await check('pendências de pacientes com o mesmo nome são ditas com o e-mail, e o e-mail serve para escolher', async () => {
+    for (const n of ['1', '2']) seed(`g-${n}`, { nutritionistId: 'nutri-gemeas', kind: 'followup', text: 'Pedir exame de sangue', patientUid: `p-a${n}`, patientName: 'Ana Souza', status: 'open', createdAt: `2026-10-0${n}T10:00:00.000Z` });
+    const labels = new Map([['p-a1', 'Ana Souza (a1@exemplo.com)'], ['p-a2', 'Ana Souza (a2@exemplo.com)']]);
+    const list = await call('listFollowups', 'nutri-gemeas', {}, TODAY, labels);
+    assert.match(list.speech, /de Ana Souza \(a1@exemplo\.com\)\. Pedir exame de sangue, de Ana Souza \(a2@exemplo\.com\)\.$/);
+    const which = await call('completeFollowup', 'nutri-gemeas', { text: 'exame de sangue' }, tick(), labels);
+    assert.equal(which.status, 409);
+    assert.match(which.speech, /Primeira: .*a1@exemplo\.com.* Segunda: .*a2@exemplo\.com/);
+    const done = await call('completeFollowup', 'nutri-gemeas', { text: 'exame de sangue a2@exemplo.com' }, tick(), labels);
+    assert.equal(done.speech, 'Pronto, pendência concluída: Pedir exame de sangue, de Ana Souza (a2@exemplo.com).');
+    assert.deepEqual([store.get('aliMemory/g-1').status, store.get('aliMemory/g-2').status, store.get('aliMemory/g-2').patientName], ['open', 'done', 'Ana Souza']);
+    for (const n of ['1', '2']) store.delete(`aliMemory/g-${n}`);
+    // Um e-mail que cabe dentro do outro (joao@ e joao.pereira@): vale o endereço inteiro, e nunca a pendência do outro.
+    const twins = new Map([['p-j1', 'João Pereira (joao@exemplo.com)'], ['p-j2', 'João Pereira (joao.pereira@exemplo.com)'], ['p-j3', 'João Pereira (sem e-mail)']]);
+    const open = (...ids) => { for (const n of ['1', '2', '3']) store.delete(`aliMemory/j-${n}`); for (const n of ids) seed(`j-${n}`, { nutritionistId: 'nutri-gemeas', kind: 'followup', text: 'Cobrar o exame de sangue', patientUid: `p-j${n}`, patientName: 'João Pereira', status: 'open', createdAt: `2026-10-0${n}T10:00:00.000Z` }); };
+    for (const [uid, label] of twins) {
+      const n = uid.slice(-1);
+      for (const text of [`Cobrar o exame de sangue, de ${label}.`, `a pendência de ${label}`]) {
+        open('1', '2', '3');
+        assert.equal((await call('completeFollowup', 'nutri-gemeas', { text }, tick(), twins)).ok, true, text);
+        assert.deepEqual(['1', '2', '3'].filter((id) => store.get(`aliMemory/j-${id}`).status === 'done'), [n], text);
+      }
+    }
+    open('2');
+    assert.equal((await call('completeFollowup', 'nutri-gemeas', { text: 'Cobrar o exame de sangue, de João Pereira (joao@exemplo.com)' }, tick(), twins)).status, 404);
+    assert.equal(store.get('aliMemory/j-2').status, 'open');
+    open();
+    // E-mail que faz parte da própria pendência continua achando a pendência.
+    seed('lab', { nutritionistId: 'nutri-gemeas', kind: 'followup', text: 'Mandar o resultado para lab@exemplo.com até sexta', status: 'open', createdAt: '2026-10-01T10:00:00.000Z' });
+    assert.equal((await call('completeFollowup', 'nutri-gemeas', { text: 'resultado para lab@exemplo.com' }, tick(), twins)).ok, true);
+    store.delete('aliMemory/lab');
+  });
+
   await check('concluir pendência pelas palavras: vale o nome do paciente; nenhuma, várias e as já feitas', async () => {
     const byName = await call('completeFollowup', N, { text: 'o cardápio do João' }, tick());
     assert.equal(byName.speech, 'Pronto, pendência concluída: Enviar o cardápio da semana, de João Pereira.');
