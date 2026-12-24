@@ -8,6 +8,7 @@ import { AppointmentScheduler } from '@/components/appointment-scheduler';
 import { PatientGoalsChart } from '@/components/patient-goals-chart';
 import { getPatients, Patient } from '@/lib/patients';
 import { AddPatientModal } from '@/components/add-patient-modal';
+import { CreativeMenuReview } from '@/components/creative-menu-review';
 import { useAuth } from '@/components/auth-provider';
 
 export default function NutritionistDashboard() {
@@ -62,6 +63,8 @@ export default function NutritionistDashboard() {
           Novo Paciente
         </Button>
       </div>
+
+      <CreativeMenuReview />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card className="md:col-span-2">

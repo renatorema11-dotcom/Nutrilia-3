@@ -1,6 +1,7 @@
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { db, createPatientAuthUser, auth } from './firebase';
 import { authFetch } from './api-client';
+import { NUTRI_PLANS, patientLimitMessage, type NutriTier } from './plans';
 
 export interface Measurement {
   date: string;
@@ -85,6 +86,20 @@ export interface RegisteredNutritionist {
   photoURL?: string;
   phone?: string;
   bio?: string;
+  /** false quando a lista de pacientes dela está cheia: paciente novo não entra, quem já é dela continua. */
+  acceptingNew?: boolean;
+}
+
+/** Aviso para a nutricionista quando não cabe mais paciente no plano dela; vazio se couber ou se não der para consultar. */
+export async function patientLimitNotice(): Promise<string> {
+  try {
+    const res = await authFetch('/api/nutritionist/plan', { cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return data?.canAdd === false && NUTRI_PLANS[data.tier as NutriTier] ? patientLimitMessage(data.tier) : '';
+  } catch {
+    return '';
+  }
 }
 
 export async function getRegisteredNutritionists(): Promise<RegisteredNutritionist[]> {

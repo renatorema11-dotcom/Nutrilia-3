@@ -1,5 +1,5 @@
 // O plano na tela do paciente: limpa o texto do cardápio criativo da IA, acha as refeições nele e escolhe as de hoje.
-// Sem segredos: roda no navegador.
+// Sem segredos: roda no navegador e no servidor.
 import { dailyKey } from './daily-log';
 
 export interface PlanMeal {
@@ -163,14 +163,12 @@ export function planDayMeals(day: PlanDay | undefined): PlanMeal[] {
 }
 
 /**
- * As refeições de hoje de quem está usando o app: as do plano aprovado pela nutricionista;
- * sem ele, as do último cardápio criativo salvo.
+ * As refeições de hoje de quem está usando o app: as do plano aprovado pela nutricionista; sem ele, as do texto do
+ * último cardápio criativo que ela aprovou. Os cardápios salvos antes de existir a aprovação (savedPlans) não contam.
  */
-export function todayMealsOf(data: { currentPlan?: { days?: unknown } | null; savedPlans?: unknown } | null | undefined, now: Date = new Date()): PlanMeal[] {
+export function todayMealsOf(data: { currentPlan?: { days?: unknown } | null } | null | undefined, approvedMenu: unknown = '', now: Date = new Date()): PlanMeal[] {
   const days = Array.isArray(data?.currentPlan?.days) ? data.currentPlan.days as PlanDay[] : [];
-  if (days.length) return mealsOfDay(days[planDayIndexForToday(days, now)]);
-  const saved = Array.isArray(data?.savedPlans) ? data.savedPlans[0] : null;
-  return saved && typeof saved === 'object' ? mealsFromPlanText((saved as { content?: unknown }).content) : [];
+  return days.length ? mealsOfDay(days[planDayIndexForToday(days, now)]) : mealsFromPlanText(approvedMenu);
 }
 
 /** O plano prescrito em texto, para ler por inteiro e para o PDF. */

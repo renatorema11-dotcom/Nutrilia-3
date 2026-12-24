@@ -1,26 +1,30 @@
 // NutriAli Premium, o plano pago do paciente. Fica no Premium o que é extra: a foto do prato analisada pela IA,
-// os gráficos de evolução e as conquistas e a exportação do plano. O que a nutricionista prescreveu (plano, chat,
-// consultas), a Ali e o "Baixar meus dados" (direito do paciente pela LGPD) são sempre grátis.
+// os gráficos de evolução e as conquistas, a exportação do plano e os minutos de voz da Ali só dele. O que a
+// nutricionista prescreveu (plano, chat, consultas), a Ali por texto e o "Baixar meus dados" (direito do paciente pela
+// LGPD) são sempre grátis. Sem Premium, a Ali por voz usa os minutos do plano da nutricionista (lib/plans.ts).
 // Sem importações: as telas e o servidor usam as mesmas regras.
 
-export const PREMIUM_PRICE = 19.9;
-export const PREMIUM_PRICE_LABEL = 'R$ 19,90';
+export const PREMIUM_PRICE = 29.9;
+export const PREMIUM_PRICE_LABEL = 'R$ 29,90';
 /** Dias de tolerância depois do mês pago, para o Pix ou o boleto do mês seguinte compensarem. */
 export const PREMIUM_GRACE_DAYS = 3;
 
-export type PremiumFeature = 'meal-photo' | 'charts' | 'export';
+export type PremiumFeature = 'meal-photo' | 'charts' | 'export' | 'voice';
 
 export const PREMIUM_FEATURES: { id: PremiumFeature; title: string; text: string }[] = [
   { id: 'meal-photo', title: 'Foto do prato com IA', text: 'Fotografe a refeição e receba as calorias e as porções calculadas pela IA e pela tabela TACO.' },
   { id: 'charts', title: 'Gráficos e conquistas', text: 'Acompanhe a evolução do peso e da gordura em gráficos e as conquistas de cada dia.' },
   { id: 'export', title: 'Plano em PDF', text: 'Baixe o seu plano alimentar e os cardápios criativos em PDF para imprimir ou compartilhar.' },
+  // Os minutos são os de PREMIUM_VOICE_MINUTES (lib/plans.ts); tests/plans.cjs confere se os dois batem.
+  { id: 'voice', title: 'Mais voz da Ali', text: 'Converse por voz com a Ali por 20 minutos por mês só seus, além dos minutos da sua nutricionista.' },
 ];
 
 /** O que continua grátis, para a tela do Premium deixar claro que ninguém perde o acompanhamento. */
 export const FREE_FEATURES = [
   'Plano alimentar da sua nutricionista',
   'Chat com a nutricionista e consultas',
-  'A Ali, sua assistente por voz e por texto',
+  'A Ali, sua assistente, por texto',
+  'A Ali por voz, enquanto houver minutos no plano da sua nutricionista',
   'Diário de refeições, água e humor',
 ];
 

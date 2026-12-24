@@ -1,14 +1,17 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import { auth, onAuthStateChanged } from '@/lib/firebase';
-import { ApiError, aliSessionAuth, postJson } from '@/lib/api-client';
+import { ApiError, aliSessionAuth, aliVoiceNotice, postJson } from '@/lib/api-client';
+import { VOICE_WARN_SECONDS, voiceLeftLabel } from '@/lib/voice-meter';
+import { useAliVoice } from '@/hooks/use-ali-voice';
 import { photoDataUrl } from '@/lib/photo';
 import { MEAL_PHOTO_ASK, MEAL_PHOTO_FAILED_MESSAGE, MEAL_PHOTO_WAIT, type MealPhotoAnalysis } from '@/lib/meal-photo';
 import { useConversation, ConversationProvider } from '@elevenlabs/react';
 import { Button } from '@/components/ui';
 import { PremiumButton, usePremium } from '@/components/premium';
-import { Mic, MicOff, Loader2, Bot, Camera } from 'lucide-react';
+import { Mic, MicOff, Loader2, Bot, Camera, Crown } from 'lucide-react';
 
 type PhotoState =
   | { step: 'idle' }
@@ -47,39 +50,61 @@ async function loadAliContext(token: string): Promise<Record<string, string>> {
   }
 }
 
-function AgentInner({
-  agentId,
-  dynamicVariables,
-}: {
-  agentId: string;
-  dynamicVariables?: Record<string, string>;
-}) {
+const VOICE_FAILED = 'Não deu para conectar a voz da Ali. Confira se o microfone está liberado para o NutriAli e tente de novo.';
+const VOICE_ENDED = 'A conversa por voz foi encerrada. Se quiser continuar, toque no microfone para começar outra.';
+
+/** Leva para a caixa de mensagem do chat, que fica nesta mesma tela. */
+function TextChatLink({ className }: { className: string }) {
+  return (
+    <Link href="/patient/chat#chat-input" onClick={() => document.getElementById('chat-input')?.focus()} className={className}>
+      Continuar por texto
+    </Link>
+  );
+}
+
+function AgentInner({ dynamicVariables }: { dynamicVariables?: Record<string, string> }) {
   const { startSession, endSession, status, isSpeaking, sendContextualUpdate, sendUserMessage } = useConversation();
 
   const [sessionError, setSessionError] = useState('');
   const [starting, setStarting] = useState(false);
   const [photo, setPhoto] = useState<PhotoState>({ step: 'idle' });
   const sessionUid = useRef<string | null>(null);
-  const expiryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
   // Conversar com a Ali é de todos; mandar a foto do prato para a IA é do Premium.
   const premium = usePremium();
   const pendingPhoto = useRef<{ context: string; at: number } | null>(null);
   const statusRef = useRef(status);
 
+  // O tempo acabou ou a conversa não abriu: desliga e explica. O saldo e o convite para o Premium vêm do servidor.
+  const { summary, secondsLeft, talking, open: openVoice, close: closeVoice, reload: reloadVoice } = useAliVoice((reason) => {
+    endSession();
+    sessionUid.current = null;
+    setSessionError(reason === 'connection' ? VOICE_FAILED : VOICE_ENDED);
+  });
+  const connected = status === 'connected' || talking;
+  const outOfVoice = !connected && summary?.remainingSeconds === 0;
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, current => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, current => {
       if (sessionUid.current && current?.uid !== sessionUid.current) {
-        void endSession();
+        endSession();
+        closeVoice();
         sessionUid.current = null;
       }
-      if (!current) {
+      if (current) {
+        void reloadVoice();
+      } else {
         pendingPhoto.current = null;
         setPhoto({ step: 'idle' });
       }
     });
-    return () => { unsubscribe(); if (expiryTimer.current) clearTimeout(expiryTimer.current); };
-  }, [endSession]);
+  }, [endSession, closeVoice, reloadVoice]);
 
   // A análise entra na conversa como contexto, e uma fala curta do paciente pede o comentário: a Ali responde na hora.
   // Devolve false se a conversa não estiver aberta (ou tiver acabado de cair).
@@ -136,10 +161,10 @@ function AgentInner({
   };
 
   const handleToggleSession = async () => {
-    if (status === 'connected') {
-      await endSession();
+    if (connected) {
+      endSession();
+      closeVoice();
       sessionUid.current = null;
-      if (expiryTimer.current) clearTimeout(expiryTimer.current);
     } else {
       setSessionError('');
       setStarting(true);
@@ -149,27 +174,23 @@ function AgentInner({
         const token = await current.getIdToken(true);
         if (auth.currentUser?.uid !== current.uid) throw new Error('Sua sessão mudou. Entre novamente.');
         const aliContext = await loadAliContext(token);
-        // O servidor emite a credencial da conversa para quem está logado; sem ela, vale o identificador do agente.
+        // O servidor reserva a cota de voz e emite a credencial da conversa para quem está logado.
         const sessionAuth = await aliSessionAuth(token, 'voice');
-        sessionUid.current = current.uid;
-        const variables = { ...aliContext, ...dynamicVariables, patientUid: current.uid, secret__patientToken: token };
-        await startSession(sessionAuth && 'conversationToken' in sessionAuth
-          ? { conversationToken: sessionAuth.conversationToken, dynamicVariables: variables }
-          : { agentId, dynamicVariables: variables });
-        if (auth.currentUser?.uid !== current.uid) {
-          await endSession();
+        if (!mounted.current || auth.currentUser?.uid !== current.uid) {
+          void aliVoiceNotice(token, 'failed', sessionAuth.sessionId);
           throw new Error('Sessão alterada durante a conexão.');
         }
-        // O ID token expira em uma hora. Encerrar antes disso exige nova autenticação.
-        if (expiryTimer.current) clearTimeout(expiryTimer.current);
-        expiryTimer.current = setTimeout(() => {
-          void endSession();
-          sessionUid.current = null;
-          setSessionError('Inicie uma nova conversa para renovar sua sessão.');
-        }, 50 * 60 * 1000);
-      } catch {
+        sessionUid.current = current.uid;
+        // O tempo da conversa (no máximo 50 minutos, menos que a validade do login) é contado a partir daqui.
+        startSession({
+          conversationToken: sessionAuth.conversationToken,
+          dynamicVariables: { ...aliContext, ...dynamicVariables, patientUid: current.uid, secret__patientToken: token },
+          ...openVoice(sessionAuth, token),
+        });
+      } catch (error) {
         sessionUid.current = null;
-        setSessionError('Não foi possível iniciar a Ali. Entre com sua conta de paciente e tente novamente.');
+        if (error instanceof ApiError && error.reason === 'voice_quota') void reloadVoice();
+        setSessionError(error instanceof ApiError ? error.message : 'Não foi possível iniciar a Ali. Entre com sua conta de paciente e tente novamente.');
       } finally { setStarting(false); }
     }
   };
@@ -191,16 +212,16 @@ function AgentInner({
         <div className={`absolute inset-0 bg-teal-500 rounded-full blur-xl opacity-20 transition-all duration-500 ${isSpeaking ? 'scale-150 opacity-40' : 'scale-100 opacity-20'}`} />
         <Button
           onClick={handleToggleSession}
-          disabled={starting || status === 'connecting'}
+          disabled={starting || status === 'connecting' || outOfVoice}
           className={`relative h-16 w-16 rounded-full flex items-center justify-center transition-all ${
-            status === 'connected' 
+            connected
               ? 'bg-red-500 hover:bg-red-600 shadow-red-500/30' 
               : 'bg-teal-600 hover:bg-teal-700 shadow-teal-600/30'
           }`}
         >
           {status === 'connecting' ? (
             <Loader2 className="w-6 h-6 text-white animate-spin" />
-          ) : status === 'connected' ? (
+          ) : connected ? (
             <MicOff className="w-6 h-6 text-white" />
           ) : (
             <Mic className="w-6 h-6 text-white" />
@@ -209,11 +230,42 @@ function AgentInner({
       </div>
       
       <div className="justify-self-start text-xs font-medium px-3 py-1 bg-white rounded-full border border-teal-200 text-teal-800">
-        Status: {status === 'connected' ? 'Conectado' : status === 'connecting' ? 'Conectando...' : 'Desconectado'}
+        Status: {connected ? 'Conectado' : status === 'connecting' ? 'Conectando...' : 'Desconectado'}
       </div>
 
-      {sessionError && <p role="alert" className="col-span-2 text-sm text-red-700">{sessionError}</p>}
-      {status === 'connected' && (
+      {connected && secondsLeft !== null ? (
+        secondsLeft <= VOICE_WARN_SECONDS ? (
+          <p role="status" className="col-span-2 text-sm font-medium text-amber-800">
+            Falta menos de 1 minuto para a conversa por voz acabar. Por escrito, ela continua no chat.
+          </p>
+        ) : <p className="col-span-2 text-xs text-slate-600">{voiceLeftLabel(secondsLeft)}.</p>
+      ) : summary && !outOfVoice ? (
+        <p className="col-span-2 text-xs text-slate-600">
+          {voiceLeftLabel(summary.remainingSeconds)}{summary.source === 'premium' ? ' do seu Premium neste mês' : ' na cota da sua nutricionista'}.
+        </p>
+      ) : null}
+
+      {/* A mensagem de voz esgotada já aparece no convite abaixo. */}
+      {sessionError && !outOfVoice && <p role="alert" className="col-span-2 text-sm text-red-700">{sessionError}</p>}
+      {outOfVoice && (
+        <div role="status" className="col-span-2 w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-sm text-amber-900 space-y-2">
+          <p>{summary?.message}</p>
+          <div className="flex flex-wrap gap-2">
+            {!premium.loading && !premium.active && (
+              <Link href="/patient/premium" className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 font-semibold text-white hover:bg-amber-700">
+                <Crown className="w-4 h-4" /> Conhecer o Premium
+              </Link>
+            )}
+            {summary?.source === 'none' && (
+              <Link href="/patient/nutritionist" className="inline-flex items-center rounded-lg border border-amber-300 bg-white px-3 py-2 font-semibold hover:bg-amber-100">
+                Escolher a nutricionista
+              </Link>
+            )}
+            <TextChatLink className="inline-flex items-center rounded-lg border border-amber-300 bg-white px-3 py-2 font-semibold hover:bg-amber-100" />
+          </div>
+        </div>
+      )}
+      {connected && (
         <div className="col-span-2 text-xs text-slate-500 animate-pulse">
           {isSpeaking ? 'A Ali está falando...' : 'Ouvindo...'}
         </div>
@@ -260,10 +312,14 @@ function AgentInner({
             ) : (
               <p className="text-slate-700">A foto não parece mostrar uma refeição.</p>
             )}
-            {!photo.delivered && <p className="text-xs font-medium text-teal-800">Toque no microfone para a Ali comentar.</p>}
+            {!photo.delivered && !outOfVoice && <p className="text-xs font-medium text-teal-800">Toque no microfone para a Ali comentar.</p>}
           </div>
         )}
       </div>
+
+      <p className="col-span-2 text-xs text-slate-500 lg:text-center">
+        A <span translate="no">Ali</span> é uma inteligência artificial de apoio. Ela não substitui a nutricionista.
+      </p>
     </div>
   );
 }
@@ -290,7 +346,7 @@ export function ElevenLabsAgent({
 
   return (
     <ConversationProvider>
-      <AgentInner agentId={agentId} dynamicVariables={dynamicVariables} />
+      <AgentInner dynamicVariables={dynamicVariables} />
     </ConversationProvider>
   );
 }

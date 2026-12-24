@@ -2,6 +2,11 @@ import Link from 'next/link';
 import { Apple, ArrowRight, ShieldCheck, Activity, Brain, Mic, UserPlus, LineChart, Stethoscope, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui';
 import { LanguageSelector } from '@/components/language-selector';
+import { NUTRI_PLANS, PREMIUM_VOICE_MINUTES } from '@/lib/plans';
+import { PREMIUM_PRICE_LABEL } from '@/lib/premium';
+
+const PLANS = [NUTRI_PLANS.free, NUTRI_PLANS.pro, NUTRI_PLANS.advanced];
+const FREE_INCLUDES = ['Rascunho de plano com IA, que você revisa e aprova', 'Prontuário, agenda e chat com o paciente', 'Ali por texto'];
 
 export default function Home() {
   return (
@@ -44,8 +49,8 @@ export default function Home() {
         </h1>
 
         <p className="text-lg sm:text-xl text-slate-600 mb-10 max-w-2xl leading-relaxed">
-          O NutriAli dá ao seu paciente uma assistente de voz, a Ali, disponível 24h para tirar
-          dúvidas da dieta — e a você, um painel com planos gerados por IA e a evolução de cada
+          O NutriAli dá ao seu paciente a Ali, uma assistente por voz e por texto que apoia o seu
+          trabalho e tira dúvidas do plano entre as consultas — e a você, um painel com planos gerados por IA e a evolução de cada
           paciente em gráficos claros.
         </p>
 
@@ -129,42 +134,36 @@ export default function Home() {
         </div>
 
         {/* Pricing */}
-        <div id="preco" className="w-full max-w-3xl mt-24 scroll-mt-20">
-          <h2 className="text-3xl font-extrabold tracking-tight mb-4">Você só paga quando recebe</h2>
-          <p className="text-slate-600 mb-10">Sem mensalidade, sem contrato e sem taxa de instalação. O NutriAli ganha junto com você.</p>
-          <div className="glass-card p-8 md:p-10 text-left rounded-2xl border border-white/60">
-            <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
-              <div>
-                <p className="text-sm font-semibold text-teal-700 uppercase tracking-wide">Para nutricionistas</p>
-                <p className="mt-2"><span className="text-5xl font-extrabold">10%</span><span className="text-slate-500 font-medium"> do que você receber pelo app</span></p>
-                <p className="text-sm text-slate-500 mt-1">O paciente paga a consulta pelo app e 90% caem direto na sua conta. Sem consultas pagas, você não paga nada.</p>
+        <div id="preco" className="w-full max-w-5xl mt-24 scroll-mt-20">
+          <h2 className="text-3xl font-extrabold tracking-tight mb-4">Comece grátis e pague só quando crescer</h2>
+          <p className="text-slate-600 mb-10">O plano acompanha o tamanho da sua carteira. O valor da consulta é seu: o NutriAli não cobra comissão.</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
+            {PLANS.map(({ tier, name, priceLabel, patientsLabel, voiceLabel }) => (
+              <div key={tier} className={`glass-card p-6 rounded-2xl border flex flex-col gap-4 ${tier === 'pro' ? 'border-teal-400 ring-2 ring-teal-200' : 'border-white/60'}`}>
+                <div>
+                  <p className="text-sm font-semibold text-teal-700 uppercase tracking-wide">{name}</p>
+                  <p className="mt-2"><span className="text-4xl font-extrabold whitespace-nowrap">{priceLabel}</span><span className="mt-1 block text-sm text-slate-500 font-medium">{tier === 'free' ? 'sem prazo' : 'por mês'}</span></p>
+                </div>
+                <ul className="space-y-2">
+                  {[patientsLabel, voiceLabel, ...(tier === 'free' ? FREE_INCLUDES : ['Tudo do plano Grátis', 'Sem fidelidade: cancele quando quiser'])].map((feature) => (
+                    <li key={feature} className="flex items-start gap-2 text-sm text-slate-700">
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 mt-0.5 shrink-0" />
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <Link href="/register">
-                <Button className="h-12 px-6 text-base rounded-xl font-bold shadow-lg shadow-teal-600/20">
-                  Começar grátis
-                  <ArrowRight className="w-4 h-4" />
-                </Button>
-              </Link>
-            </div>
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                'Pacientes ilimitados no seu consultório',
-                'Consultas pagas pelo app, com repasse automático',
-                'Assistente de voz Ali no app do paciente',
-                'Geração de planos alimentares com IA',
-                'Gráficos de evolução peso, medidas e gordura',
-                'App do paciente com login seguro individual',
-                'Suporte direto com o time de desenvolvimento',
-              ].map((feature) => (
-                <li key={feature} className="flex items-start gap-2 text-sm text-slate-700">
-                  <CheckCircle2 className="w-4 h-4 text-teal-600 mt-0.5 shrink-0" />
-                  {feature}
-                </li>
-              ))}
-            </ul>
+            ))}
           </div>
+          <Link href="/register" className="inline-block mt-8">
+            <Button className="h-12 px-6 text-base rounded-xl font-bold shadow-lg shadow-teal-600/20">
+              Começar grátis
+              <ArrowRight className="w-4 h-4" />
+            </Button>
+          </Link>
+          <p className="text-sm text-slate-500 mt-4">As assinaturas abrem em breve. Por enquanto, dá para usar o plano Grátis.</p>
           <p className="text-slate-600 mt-8 text-center">
-            Para os pacientes, o app é grátis. Quem quiser mais recursos assina o <strong>NutriAli Premium por R$ 19,90/mês</strong>: foto do prato com IA, gráficos de evolução e plano em PDF.
+            Para os pacientes, o app é grátis. Quem quiser mais recursos assina o <strong>NutriAli Premium por {PREMIUM_PRICE_LABEL}/mês</strong>: foto do prato com IA, gráficos de evolução, plano em PDF e {PREMIUM_VOICE_MINUTES} minutos de voz com a Ali por mês.
           </p>
         </div>
 
@@ -179,15 +178,15 @@ export default function Home() {
               },
               {
                 q: 'Os dados dos meus pacientes ficam seguros?',
-                a: 'Sim. Cada paciente acessa apenas o próprio registro, com senha individual e troca obrigatória no primeiro login. O acesso aos dados é controlado por regras de segurança no banco, e nenhuma informação é vendida ou compartilhada.',
+                a: 'Sim. Cada paciente acessa apenas o próprio registro, com senha individual e troca obrigatória no primeiro login. O acesso aos dados é controlado por regras de segurança no banco, e nenhum dado é vendido ou usado para publicidade. Só os serviços que fazem o app funcionar recebem o necessário, como explica a Política de Privacidade.',
               },
               {
                 q: 'A IA substitui o atendimento da nutricionista?',
-                a: 'Não. A IA gera rascunhos de planos e responde dúvidas pontuais dos pacientes — sempre com base nos dados que você cadastrou. O diagnóstico e a prescrição continuam sendo seus.',
+                a: 'Não. A IA é um apoio: gera rascunhos de planos e responde dúvidas pontuais dos pacientes, com base nos dados que você cadastrou. O diagnóstico e a prescrição continuam sendo seus: o plano e as sugestões de cardápio só chegam ao paciente depois que você revisa e aprova.',
               },
               {
                 q: 'Quanto custa para a nutricionista?',
-                a: 'Nada por mês. Quando o paciente paga a consulta pelo app, o NutriAli fica com 10% do valor (depois da taxa do meio de pagamento) e o resto vai direto para a sua conta. Você pode parar de usar quando quiser, sem multa, e seus dados podem ser exportados a qualquer momento.',
+                a: `Nada, enquanto você tiver até ${NUTRI_PLANS.free.maxPatients} pacientes. Depois, o plano Profissional custa ${NUTRI_PLANS.pro.priceLabel} por mês para até ${NUTRI_PLANS.pro.maxPatients} pacientes, e o Avançado, ${NUTRI_PLANS.advanced.priceLabel} por mês sem limite. Não há comissão sobre a consulta. Se a carteira passar do limite, ninguém é cortado: você só precisa mudar de plano para cadastrar pacientes novos. Você pode cancelar quando quiser, sem multa, e seus dados podem ser exportados a qualquer momento.`,
               },
             ].map((item) => (
               <details key={item.q} className="glass-card p-5 rounded-xl border border-white/60 group">

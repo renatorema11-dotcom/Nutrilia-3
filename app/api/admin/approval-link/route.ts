@@ -1,5 +1,6 @@
 import { getAdminDb, json } from '@/lib/firebase-admin';
 import { allowRequest } from '@/lib/ai-guard';
+import { endPlanOnSuspension } from '@/lib/asaas';
 import { approvalByLink, decideByLink, readApprovalLink } from '@/lib/nutritionist-approval';
 import { reportServerError } from '@/lib/server-alerts';
 
@@ -33,9 +34,12 @@ export async function POST(req: Request) {
       const view = await approvalByLink(getAdminDb(), body.token);
       return view.ok ? json({ record: view.record }) : json({ error: view.error }, view.status);
     }
-    const result = await decideByLink(getAdminDb(), body.token, body.decision);
+    const db = getAdminDb();
+    const result = await decideByLink(db, body.token, body.decision);
     if (!result.ok) return json({ error: result.error }, result.status);
-    return json({ approval: result.approval, emailed: result.emailed });
+    // Suspender também encerra a assinatura do plano; se o Asaas falhar, a decisão vale e warning traz o recado para a tela.
+    const warning = result.approval === 'rejected' && link.ok ? await endPlanOnSuspension(db, link.uid) : null;
+    return json({ approval: result.approval, emailed: result.emailed, ...(warning ? { warning } : {}) });
   } catch (error) {
     reportServerError('Aprovação pelo link: falha ao processar.', error);
     return json({ error: 'Não foi possível concluir agora. Tente de novo em instantes.' }, 503);

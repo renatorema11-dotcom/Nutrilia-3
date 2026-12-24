@@ -1,5 +1,6 @@
 // Testa a credencial de conversa das Alis (lib/ali-session.ts): o agente é escolhido pelo perfil,
 // voz recebe token e texto recebe endereço assinado, e sem a chave nada é chamado. A ElevenLabs é simulada.
+// Testa também como a tela lê a resposta (aliSessionAuth, em lib/api-client.ts). A cota de voz fica em voice-quota.cjs.
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { loadLib } = require('./fakes.cjs');
@@ -70,6 +71,51 @@ async function check(name, fn) { await fn(); count++; }
     assert.deepEqual(await create('nutritionist', 'text'), unavailable); // texto precisa de signed_url
     reset({ ELEVENLABS_API_KEY: 'k' }, new Error('fetch failed'));
     assert.deepEqual(await create('patient', 'voice'), unavailable);
+  });
+
+  // A tela: o que ela faz com cada resposta do servidor.
+  const screen = loadLib(['api-client.ts'], {
+    Headers, auth: { currentUser: null },
+    fetch: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body), headers: init.headers });
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  });
+  const ask = async (mode, response) => {
+    calls.length = 0;
+    next = response;
+    screen.mode = mode;
+    try {
+      return { auth: JSON.parse(JSON.stringify(await vm.runInContext("aliSessionAuth('login-de-teste', mode)", screen))) };
+    } catch (error) {
+      return { refused: error.reason, message: error.message };
+    }
+  };
+  const voiceBody = { conversationToken: 't', sessionId: 'a'.repeat(32), maxSeconds: 300 };
+
+  await check('tela, por voz: só abre com a credencial e a cota contada', async () => {
+    assert.deepEqual(await ask('voice', reply(200, voiceBody)), { auth: voiceBody });
+    assert.deepEqual(calls[0].body, { mode: 'voice' });
+    assert.equal(calls[0].headers.authorization, 'Bearer login-de-teste');
+    // Credencial sem a sessão contada não serve: seria uma conversa fora da cota.
+    for (const missing of ['conversationToken', 'sessionId', 'maxSeconds']) {
+      assert.equal((await ask('voice', reply(200, { ...voiceBody, [missing]: undefined }))).refused, 'unavailable');
+    }
+  });
+
+  await check('tela, por voz: cota esgotada traz a mensagem do servidor, e nenhuma falha cai no identificador do agente', async () => {
+    assert.deepEqual(await ask('voice', reply(402, { error: 'Os minutos de voz já foram usados.', reason: 'voice_quota' })), { refused: 'voice_quota', message: 'Os minutos de voz já foram usados.' });
+    for (const failure of [reply(503, { error: 'x', reason: 'not_configured' }), reply(502, { error: 'x', reason: 'unavailable' }), new Response('erro', { status: 500 }), new Error('sem internet')]) {
+      const result = await ask('voice', failure);
+      assert.ok(result.refused && result.refused !== 'voice_quota');
+      assert.match(result.message, /indisponível no momento.*continue por escrito/);
+    }
+  });
+
+  await check('tela, por texto: endereço assinado, ou null para seguir pelo identificador do agente', async () => {
+    assert.deepEqual(await ask('text', reply(200, { signedUrl: 'wss://x' })), { auth: { signedUrl: 'wss://x' } });
+    for (const failure of [reply(503, { reason: 'not_configured' }), reply(200, {}), new Error('sem internet')]) assert.deepEqual(await ask('text', failure), { auth: null });
   });
 
   console.log(`${count} verificações da credencial de conversa da Ali passaram. A ElevenLabs não foi chamada.`);

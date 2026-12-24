@@ -3,7 +3,7 @@
 import { useAuth } from '@/components/auth-provider';
 import { useRouter, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { LayoutDashboard, Users, MessageSquareText, MessageSquare, User, Bot, ShieldCheck, Apple, Wallet } from 'lucide-react';
+import { LayoutDashboard, Users, MessageSquareText, MessageSquare, User, Bot, ShieldCheck, Apple, Wallet, CreditCard } from 'lucide-react';
 import { AppShell, AppLoading, type NavItem } from '@/components/app-shell';
 import { NutritionistAliAssistant } from '@/components/nutritionist-ali-assistant';
 import { NutritionistPending } from '@/components/nutritionist-pending';
@@ -18,6 +18,7 @@ const navigation: NavItem[] = [
   { name: 'Assistente IA', shortName: 'Assistente', href: '/nutritionist/assistant', icon: MessageSquareText, inBottomBar: true },
   { name: 'Minha Ali', shortName: 'Minha Ali', href: '/nutritionist/ali', icon: Bot },
   { name: 'Financeiro', shortName: 'Financeiro', href: '/nutritionist/financeiro', icon: Wallet },
+  { name: 'Meu plano', shortName: 'Plano', href: '/nutritionist/plano', icon: CreditCard },
   { name: 'Tabela de alimentos', shortName: 'Alimentos', href: '/nutritionist/foods', icon: Apple },
   { name: 'Meu Perfil', shortName: 'Perfil', href: '/nutritionist/profile', icon: User, inBottomBar: true },
 ];
@@ -64,7 +65,7 @@ export default function NutritionistLayout({ children }: { children: React.React
   ];
 
   // Nas telas com campo de digitação, o botão flutuante cobriria os campos no celular.
-  const hideWidgetOnMobile = ['/nutritionist/chat', '/nutritionist/assistant', '/nutritionist/ali', '/nutritionist/foods'].some((p) => pathname.startsWith(p));
+  const hideWidgetOnMobile = ['/nutritionist/chat', '/nutritionist/assistant', '/nutritionist/ali', '/nutritionist/plano', '/nutritionist/foods'].some((p) => pathname.startsWith(p));
 
   return (
     <>

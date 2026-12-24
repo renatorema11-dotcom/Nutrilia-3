@@ -71,7 +71,7 @@ export default function PatientNutritionistSelectionPage() {
   }, [user]);
 
   const handleConfirmSelect = async () => {
-    if (!modalNutritionist || !user?.uid) return;
+    if (!modalNutritionist || modalNutritionist.acceptingNew === false || !user?.uid) return;
     setSelectError('');
     setSelectingId(modalNutritionist.id);
 
@@ -350,6 +350,8 @@ export default function PatientNutritionistSelectionPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {filteredNutritionists.map((nutri) => {
                 const isCurrent = currentNutritionist?.id === nutri.id;
+                // Lista cheia só vale para paciente novo: quem já é paciente dela continua normalmente.
+                const isFull = !isCurrent && nutri.acceptingNew === false;
 
                 return (
                   <Card
@@ -408,6 +410,12 @@ export default function PatientNutritionistSelectionPage() {
                         </p>
                       )}
 
+                      {isFull && (
+                        <p className="text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+                          No momento, esta nutricionista não tem vaga para pacientes novos. Escolha outra ou volte mais tarde.
+                        </p>
+                      )}
+
                       {/* Footer Info & Action */}
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
                         <div className="text-[11px] text-slate-500 truncate max-w-[180px]">
@@ -416,9 +424,9 @@ export default function PatientNutritionistSelectionPage() {
 
                         <Button
                           onClick={() => setModalNutritionist(nutri)}
-                          disabled={isCurrent}
+                          disabled={isCurrent || isFull}
                           className={`text-xs font-semibold py-2 px-4 rounded-xl flex items-center gap-1.5 ${
-                            isCurrent
+                            isCurrent || isFull
                               ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
                               : 'bg-teal-700 hover:bg-teal-800 text-white shadow-sm'
                           }`}
@@ -428,7 +436,7 @@ export default function PatientNutritionistSelectionPage() {
                               <UserCheck className="w-3.5 h-3.5" />
                               Nutricionista Atual
                             </>
-                          ) : (
+                          ) : isFull ? 'Sem vagas agora' : (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               Escolher

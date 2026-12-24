@@ -70,7 +70,7 @@ export default function ApproveByLinkPage() {
       const mail = data.emailed ? ' A pessoa foi avisada por e-mail.' : ' O e-mail de aviso não saiu; avise a pessoa por fora.';
       setDone(data.approval === 'approved'
         ? `Pronto: ${item.name} está aprovado(a) e já pode usar a área de nutricionista.${mail}`
-        : `O cadastro de ${item.name} foi recusado.${mail}`);
+        : `O cadastro de ${item.name} foi recusado.${mail}${typeof data.warning === 'string' ? ` ${data.warning}` : ''}`);
     } catch {
       setError('Não foi possível registrar a decisão agora. Confira a conexão e tente de novo.');
     } finally {

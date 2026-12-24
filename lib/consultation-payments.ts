@@ -1,11 +1,13 @@
-// Consultas pagas pelo app. O paciente paga no Asaas e a divisão é automática: 90% do valor líquido (já sem a taxa
-// do Asaas) vão para a carteira da nutricionista e 10% ficam com o NutriAli. Somente no servidor.
+// Consultas pagas pelo app, sem comissão. O paciente paga no Asaas e 100% do valor líquido (já sem a taxa do Asaas)
+// vão direto para a carteira da nutricionista: o NutriAli ganha com os planos (lib/plans.ts). Somente no servidor.
 // nutritionistPayments/{uid}: preço da consulta e carteira; consultationPayments/{nutri_consulta}: cada cobrança.
 import type { Firestore } from 'firebase-admin/firestore';
 import { AsaasError, asaasRequest, ensureCustomer, todayInBrasilia, type AsaasRequest } from './asaas-client';
 import { validCpf } from './premium';
 
-export const COMMISSION_PERCENT = 10;
+export const COMMISSION_PERCENT = 0;
+/** Cobranças de antes dos planos não guardavam a comissão: eram 10%, e o painel mostra o que ela recebeu de verdade. */
+const LEGACY_COMMISSION_PERCENT = 10;
 export const NUTRITIONIST_PERCENT = 100 - COMMISSION_PERCENT;
 export const CONSULTATION_REFERENCE = 'consulta:';
 export const MIN_CONSULTATION_PRICE = 10;
@@ -34,10 +36,10 @@ export function validPrice(value: unknown): number | null {
   return Math.round(number * 100) / 100;
 }
 
-/** Divide um valor entre a nutricionista (90%) e a comissão (10%), em centavos, sem sobrar nem faltar centavo. */
-export function splitValue(value: number): { nutritionist: number; commission: number } {
+/** Divide um valor entre a nutricionista e a comissão daquela cobrança, em centavos, sem sobrar nem faltar centavo. */
+export function splitValue(value: number, commissionPercent = COMMISSION_PERCENT): { nutritionist: number; commission: number } {
   const cents = Math.round(value * 100);
-  const commission = Math.round((cents * COMMISSION_PERCENT) / 100);
+  const commission = Math.round((cents * commissionPercent) / 100);
   return { nutritionist: (cents - commission) / 100, commission: commission / 100 };
 }
 
@@ -86,7 +88,7 @@ export async function linkWallet(db: Firestore, uid: string, value: unknown, now
 const field = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
 /**
- * Cria a subconta da nutricionista no Asaas do NutriAli, para ela receber os 90%. Os dados (CPF ou CNPJ, endereço,
+ * Cria a subconta da nutricionista no Asaas do NutriAli, para ela receber as consultas. Os dados (CPF ou CNPJ, endereço,
  * renda) vão só para o Asaas; o NutriAli guarda apenas a carteira e o código da subconta. O Asaas manda à
  * nutricionista o e-mail para ela entrar na conta dela e sacar.
  */
@@ -219,7 +221,7 @@ export async function startConsultationPayment(
       dueDate: todayInBrasilia(now, 3),
       description: `Consulta nutricional em ${day}/${month}/${year} às ${entry.time}`,
       externalReference: CONSULTATION_REFERENCE + docId,
-      // 90% do valor líquido vão direto para a carteira da nutricionista; o resto fica na conta do NutriAli.
+      // Todo o valor líquido (já sem a taxa do Asaas) vai direto para a carteira da nutricionista.
       split: [{ walletId: settings.walletId, percentualValue: NUTRITIONIST_PERCENT }],
     },
   });
@@ -227,7 +229,7 @@ export async function startConsultationPayment(
   await ref.set({
     nutritionistId, patientUid, patientName: name.slice(0, 120), appointmentId,
     appointmentDate: String(entry.date || ''), appointmentTime: String(entry.time || ''),
-    value, status: 'pending', asaasPaymentId: payment.id, invoiceUrl: payment.invoiceUrl,
+    value, commissionPercent: COMMISSION_PERCENT, status: 'pending', asaasPaymentId: payment.id, invoiceUrl: payment.invoiceUrl,
     createdAt: now.toISOString(), updatedAt: now.toISOString(),
   });
   await patchEntries(db, [patientUid, nutritionistId], appointmentId, { status: 'pending', value });
@@ -268,7 +270,8 @@ export async function nutritionistFinance(db: Firestore, uid: string, now = new 
     const data = doc.data() || {};
     const value = typeof data.value === 'number' ? data.value : 0;
     // Com o valor líquido do Asaas (sem a taxa dele), a divisão é exata; antes disso, é a estimativa sobre o valor cheio.
-    const shares = splitValue(typeof data.netValue === 'number' ? data.netValue : value);
+    const percent = typeof data.commissionPercent === 'number' ? data.commissionPercent : LEGACY_COMMISSION_PERCENT;
+    const shares = splitValue(typeof data.netValue === 'number' ? data.netValue : value, percent);
     if (data.status === 'paid') {
       add(total, value, shares);
       if (typeof data.paidAt === 'string' && todayInBrasilia(new Date(data.paidAt)).slice(0, 7) === monthKey) add(month, value, shares);

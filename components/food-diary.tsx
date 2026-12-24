@@ -12,7 +12,7 @@ import { photoDataUrl } from '@/lib/photo';
 import { AliFoodLogs } from './ali-food-logs';
 import { PremiumButton, usePremium } from './premium';
 import { dailyKey, isSameDay } from '@/lib/daily-log';
-import { todayMealsOf } from '@/lib/plan-text';
+import { loadTodayMeals } from '@/lib/patient-menus';
 
 type MealStatus = 'followed' | 'different' | 'skipped' | null;
 
@@ -49,27 +49,15 @@ export function FoodDiary() {
       if (user) {
         const data = await getUserData(user.uid);
         setObjective(typeof data?.patientData?.objective === 'string' ? data.patientData.objective : '');
-        // As refeições de hoje: as do plano aprovado (grupo de dias de hoje) ou as do último cardápio salvo.
-        const meals = todayMealsOf(data);
-        setHasPlan(meals.length > 0);
-        setTodayMeals(meals);
         const now = new Date();
         if (data?.foodDiary && isSameDay(data.foodDiary.date, now, now.toLocaleDateString())) {
           setEntries(data.foodDiary.entries || {});
         }
+        // As refeições de hoje: as do plano aprovado (grupo de dias de hoje) ou as do último cardápio que a nutricionista aprovou.
+        const meals = await loadTodayMeals(data);
+        setHasPlan(meals.length > 0);
+        setTodayMeals(meals);
       } else {
-        const savedPlans = localStorage.getItem('mockSavedPlans');
-        if (savedPlans) {
-          try {
-            const parsed = JSON.parse(savedPlans);
-            if (parsed.length > 0 && parsed[0]?.days?.[0]?.meals) {
-              setHasPlan(true);
-              setTodayMeals(parsed[0].days[0].meals);
-            }
-          } catch (e) {
-            console.error(e);
-          }
-        }
         const saved = localStorage.getItem('mockFoodDiary');
         if (saved) {
           try {

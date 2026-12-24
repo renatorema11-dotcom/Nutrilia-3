@@ -1,7 +1,7 @@
 import { getAdminDb, json, verifyAccount, type Account } from '@/lib/firebase-admin';
 import { allowRequest } from '@/lib/ai-guard';
 import { adminEmails, isAdmin } from '@/lib/nutritionist-approval';
-import { grantCourtesy } from '@/lib/premium-access';
+import { grantCourtesy, grantPlanCourtesy } from '@/lib/premium-access';
 import { reportServerError } from '@/lib/server-alerts';
 
 export const runtime = 'nodejs';
@@ -12,12 +12,15 @@ function refuse(account: Account | null): Response | null {
   if (!account) return json({ error: 'Entre novamente no aplicativo.' }, 401);
   if (isAdmin(account.email, account.emailVerified)) return null;
   if (adminEmails().includes(account.email.toLowerCase())) {
-    return json({ error: 'Para dar Premium de cortesia, entre com o botão "Entrar com o Google" usando este mesmo e-mail.' }, 403);
+    return json({ error: 'Para dar uma cortesia, entre com o botão "Entrar com o Google" usando este mesmo e-mail.' }, 403);
   }
   return json({ error: 'Esta área é só do responsável pelo NutriAli.' }, 403);
 }
 
-/** { email, days } dá Premium de cortesia ao paciente por alguns dias; days 0 tira a cortesia. */
+/**
+ * { email, days } dá Premium de cortesia ao paciente por alguns dias; { target: 'nutritionist', email, tier, days } dá o
+ * plano 'pro' ou 'advanced' à nutricionista. days 0 tira a cortesia.
+ */
 export async function POST(req: Request) {
   const account = await verifyAccount(req);
   const refused = refuse(account);
@@ -32,7 +35,10 @@ export async function POST(req: Request) {
     return json({ error: 'Dados inválidos.' }, 400);
   }
   try {
-    const result = await grantCourtesy(getAdminDb(), body.email, body.days);
+    const db = getAdminDb();
+    const result = body.target === 'nutritionist'
+      ? await grantPlanCourtesy(db, body.email, body.tier, body.days)
+      : await grantCourtesy(db, body.email, body.days);
     return result.ok ? json({ name: result.name, until: result.until }) : json({ error: result.error }, result.status);
   } catch (error) {
     reportServerError('Premium: falha ao dar a cortesia.', error);

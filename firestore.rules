@@ -3,7 +3,7 @@ rules_version = '2';
 // Regras do banco do NutriAli. Tudo o que não está liberado aqui é negado.
 // As rotas do servidor (Ali, Google, lembretes, resumo semanal, pagamentos) usam o Admin SDK e não passam por estas regras;
 // por isso nutritionistSettings, googleConnections, aliAppointments, aliUsage, aliReports, billing, asaasEvents,
-// nutritionistPayments e consultationPayments ficam fechados ao navegador.
+// nutritionistPayments, consultationPayments, nutritionistPlans, voiceUsage e creativeMenus ficam fechados ao navegador.
 service cloud.firestore {
   match /databases/{database}/documents {
 

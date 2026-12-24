@@ -1,12 +1,10 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle, Button } from '@/components/ui';
-import { MessageSquare, Sparkles, Loader2, Download, Settings, Activity, Save } from 'lucide-react';
+import { MessageSquare, Sparkles, Loader2, Settings, Activity, CheckCircle2, Clock } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, useRef } from 'react';
-import Markdown from 'react-markdown';
-import { handlePrintOrDownload } from '@/lib/print-utils';
+import { useCallback, useEffect, useState } from 'react';
 
 import { EvolutionChart } from '@/components/evolution-chart';
 import { DailyNutritionTip } from '@/components/daily-nutrition-tip';
@@ -19,30 +17,146 @@ import { WeightProgress } from '@/components/weight-progress';
 import { FoodDiary } from '@/components/food-diary';
 import { Achievements } from '@/components/achievements';
 import { EmailNoticesToggle, NutriMessagesBanner } from '@/components/nutri-notices';
-import { PremiumButton, PremiumLock, usePremium } from '@/components/premium';
+import { PremiumLock, usePremium } from '@/components/premium';
 import { useAuth } from '@/components/auth-provider';
-import { getUserData, updateUserData } from '@/lib/db';
+import { getUserData } from '@/lib/db';
 import { ApiError, postJson } from '@/lib/api-client';
 import { formatKgShort } from '@/lib/format';
 import { firstName } from '@/lib/names';
-import { planTextToMarkdown } from '@/lib/plan-text';
+import { fetchPatientMenus } from '@/lib/patient-menus';
+import type { PatientMenu, PatientMenusInfo } from '@/lib/creative-menus';
+
+const MENU_REQUEST_MAX = 1000;
+const MENUS_ON_PANEL = 4;
+
+/** Uma linha por pedido: o que espera, o que já dá para ver em Meu Plano e o recado do que não foi aprovado. */
+function MenuRequestRow({ menu }: { menu: PatientMenu }) {
+  const at = new Date(menu.decidedAt || menu.createdAt);
+  return (
+    <li className="rounded-lg border border-white/60 bg-white/60 px-3 py-2 text-sm text-slate-700">
+      <div className="flex items-start gap-2">
+        {menu.status === 'approved' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          : menu.status === 'rejected' ? <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+          : <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
+        <div className="min-w-0 space-y-0.5">
+          {menu.status === 'approved' ? (
+            <p>A sua nutricionista aprovou. <Link href="/patient/plan" className="font-semibold text-teal-700 underline">Ver em Meu Plano</Link></p>
+          ) : menu.status === 'rejected' ? (
+            <p>A sua nutricionista preferiu não liberar este cardápio.{menu.note ? <> Recado dela: <span className="whitespace-pre-line">“{menu.note}”</span></> : ' Você pode pedir outro quando quiser.'}</p>
+          ) : (
+            <p>Enviado para a sua nutricionista. Aparece aqui quando ela aprovar.</p>
+          )}
+          <p className="break-words text-xs text-slate-500">
+            {Number.isNaN(at.getTime()) ? '' : at.toLocaleDateString('pt-BR')}{menu.request ? ` · Você pediu: ${menu.request}` : ''}
+          </p>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** Cardápio criativo: a IA sugere, a nutricionista confere, e só o que ela aprova chega ao paciente. */
+function CreativeMenuCard({ objective }: { objective: string }) {
+  const [info, setInfo] = useState<PatientMenusInfo | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [observations, setObservations] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(() => fetchPatientMenus()
+    .then((data) => { setInfo(data); setLoadError(false); })
+    .catch((err) => { console.error(err); setLoadError(true); }), []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const send = async () => {
+    if (isSending) return;
+    setIsSending(true);
+    setError('');
+    try {
+      // Só a observação: idade, peso, objetivo e alergias o servidor busca no prontuário.
+      const { menu } = await postJson('/api/gemini/generate-creative-plan', { observations });
+      setInfo((current) => (current && menu ? { ...current, menus: [menu, ...current.menus] } : current));
+      setObservations('');
+    } catch (err) {
+      console.error(err);
+      setError(err instanceof ApiError ? err.message : 'Não foi possível enviar o pedido agora. Tente de novo em instantes.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const waiting = info ? info.menus.filter((menu) => menu.status === 'pending') : [];
+  // Os que esperam vêm primeiro; depois, as respostas mais recentes.
+  const shown = info ? [...waiting, ...info.menus.filter((menu) => menu.status !== 'pending')].slice(0, MENUS_ON_PANEL) : [];
+
+  return (
+    <Card className="tour-plan-generator h-full flex flex-col gap-4">
+      <CardHeader className="pb-0">
+        <CardTitle className="flex items-center text-teal-800">
+          <Sparkles className="w-5 h-5 mr-2 text-teal-600" />
+          Cardápio criativo com IA
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-slate-600 text-sm">
+          Que tal fugir da rotina? Peça uma ideia de cardápio de um dia para o seu objetivo de <strong>{objective}</strong>. A inteligência artificial sugere e a sua nutricionista confere antes de chegar até você.
+        </p>
+
+        {loadError ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm font-medium text-red-700">Não foi possível carregar os seus cardápios agora.</p>
+            <Button variant="outline" onClick={load} className="text-sm">Tentar de novo</Button>
+          </div>
+        ) : !info ? (
+          <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="w-4 h-4 animate-spin" /> Carregando...</p>
+        ) : !info.hasNutritionist ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900 space-y-2">
+            <p>Para pedir um cardápio, escolha primeiro a sua nutricionista: é ela quem confere a sugestão.</p>
+            <Link href="/patient/nutritionist"><Button className="text-sm">Escolher a minha nutricionista</Button></Link>
+          </div>
+        ) : waiting.length >= info.maxWaiting ? (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Você já tem {info.maxWaiting} pedidos esperando a sua nutricionista. Assim que ela responder um deles, dá para pedir outro.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="observations" className="block text-sm font-medium text-slate-700 mb-1">
+                O que você gostaria? (opcional)
+              </label>
+              <textarea
+                id="observations"
+                value={observations}
+                maxLength={MENU_REQUEST_MAX}
+                disabled={isSending}
+                onChange={(e) => setObservations(e.target.value)}
+                placeholder="Ex: Não gosto de peixe, quero algo prático para levar pro trabalho..."
+                className="w-full rounded-lg bg-white/80 border border-white/50 px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 shadow-sm transition-shadow min-h-[80px]"
+              />
+            </div>
+            <Button onClick={send} disabled={isSending} className="flex items-center gap-2 w-full sm:w-auto">
+              {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {isSending ? 'Preparando o seu pedido...' : 'Pedir cardápio'}
+            </Button>
+          </div>
+        )}
+        {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
+
+        <div aria-live="polite">
+          {shown.length > 0 && <ul className="space-y-2">{shown.map((menu) => <MenuRequestRow key={menu.id} menu={menu} />)}</ul>}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function PatientDashboard() {
   const [patientData, setPatientData] = useState<any>(null);
-  const [creativePlan, setCreativePlan] = useState('');
-  const [isGenerating, setIsGenerating] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'settings'>('overview');
-  const [observations, setObservations] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
-  const [planError, setPlanError] = useState('');
-  const printRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const { user } = useAuth();
   const premium = usePremium();
-
-  const handlePrint = () => {
-    handlePrintOrDownload(printRef.current, 'Plano Alimentar', creativePlan);
-  };
 
   useEffect(() => {
         async function loadData() {
@@ -59,54 +173,6 @@ export default function PatientDashboard() {
     }
     loadData();
   }, [user, router]);
-
-  const generateCreativePlan = async () => {
-    if (!patientData) return;
-    setIsGenerating(true);
-    setPlanError('');
-    try {
-      // Só o que a IA precisa: o nome e o prontuário inteiro (fotos, medições) não saem do aparelho.
-      const data = await postJson('/api/gemini/generate-creative-plan', {
-        age: patientData.age,
-        weight: patientData.weight,
-        height: patientData.height,
-        objective: patientData.objective,
-        observations,
-      });
-      if (data.text) {
-        setCreativePlan(data.text);
-      }
-    } catch (error) {
-      console.error(error);
-      setPlanError(error instanceof ApiError ? error.message : 'Não foi possível criar o cardápio agora. Tente de novo em instantes.');
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const savePlan = async () => {
-    setIsSaving(true);
-    try {
-      const newPlan = {
-        id: Date.now().toString(),
-        date: new Date().toISOString(),
-        content: creativePlan,
-        objective: patientData.objective
-      };
-      
-      if (!user) return;
-      const data = await getUserData(user.uid);
-      const savedPlans = data?.savedPlans || [];
-      savedPlans.unshift(newPlan);
-      await updateUserData(user.uid, { savedPlans });
-
-      router.push('/patient/plan');
-    } catch (error) {
-      console.error("Error saving plan:", error);
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   if (!patientData) return null;
 
@@ -147,76 +213,7 @@ export default function PatientDashboard() {
       {/* Second Row: AI Generator and Appointments */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch mb-6">
         <div className="lg:col-span-2 h-full">
-          <Card className="tour-plan-generator h-full flex flex-col gap-4">
-            <CardHeader className="pb-0">
-            <CardTitle className="flex items-center text-teal-800">
-              <Sparkles className="w-5 h-5 mr-2 text-teal-600" />
-              Ideias Criativas com IA
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-slate-600 mb-4 text-sm">
-              Que tal fugir da rotina? Peça para nossa Inteligência Artificial criar um cardápio diário inovador, totalmente focado no seu objetivo de <strong>{patientData.objective}</strong>!
-            </p>
-            <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              É uma sugestão de ideias feita pela IA, sem a avaliação da sua nutricionista. Se você tem alguma condição de saúde, alergia ou restrição, fale com ela antes de seguir.
-            </p>
-            
-            {!creativePlan && !isGenerating && (
-              <div className="space-y-4">
-                <div>
-                  <label htmlFor="observations" className="block text-sm font-medium text-slate-700 mb-1">
-                    Observações e Preferências
-                  </label>
-                  <textarea
-                    id="observations"
-                    value={observations}
-                    onChange={(e) => setObservations(e.target.value)}
-                    placeholder="Ex: Não gosto de peixe, quero algo prático para levar pro trabalho..."
-                    className="w-full rounded-lg bg-white/80 border border-white/50 px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 shadow-sm transition-shadow min-h-[80px]"
-                  />
-                </div>
-                <Button onClick={generateCreativePlan} className="bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-2 w-full sm:w-auto">
-                  <Sparkles className="w-4 h-4" />
-                  Gerar Cardápio Criativo
-                </Button>
-                {planError && <p role="alert" className="text-sm font-medium text-red-700">{planError}</p>}
-              </div>
-            )}
-
-            {isGenerating && (
-              <div className="flex items-center gap-2 text-teal-600 text-sm font-semibold">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Criando um cardápio incrível...
-              </div>
-            )}
-
-            {creativePlan && !isGenerating && (
-              <div className="mt-4 bg-white/50 border border-white/60 p-4 rounded-xl">
-                <div ref={printRef} className="markdown-body text-sm text-slate-700 space-y-4 p-4">
-                  <Markdown>{planTextToMarkdown(creativePlan)}</Markdown>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2 mt-4">
-                  <Button onClick={savePlan} disabled={isSaving} className="bg-teal-600 hover:bg-teal-700 text-white flex-1 text-xs h-9">
-                    {isSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-                    Salvar Plano
-                  </Button>
-                  {premium.active ? (
-                    <Button onClick={() => handlePrint()} className="bg-teal-600 hover:bg-teal-700 text-white flex-1 text-xs h-9">
-                      <Download className="w-4 h-4 mr-2" />
-                      Exportar PDF
-                    </Button>
-                  ) : (
-                    <PremiumButton label="Exportar PDF" className="flex-1 text-xs h-9" />
-                  )}
-                  <Button onClick={() => { if (window.confirm('Descartar este cardápio e gerar outro?')) setCreativePlan(''); }} variant="outline" className="flex-1 text-xs h-9">
-                    Gerar nova opção
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          <CreativeMenuCard objective={patientData.objective} />
         </div>
 
         <div className="lg:col-span-1 h-full">

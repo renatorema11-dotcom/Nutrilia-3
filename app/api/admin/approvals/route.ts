@@ -1,5 +1,6 @@
 import { getAdminDb, json, verifyAccount, type Account } from '@/lib/firebase-admin';
 import { allowRequest } from '@/lib/ai-guard';
+import { endPlanOnSuspension } from '@/lib/asaas';
 import { adminEmails, decideApproval, isAdmin, listApprovals } from '@/lib/nutritionist-approval';
 import { reportServerError } from '@/lib/server-alerts';
 
@@ -43,7 +44,10 @@ export async function GET(req: Request) {
   }
 }
 
-/** Aprova ou recusa um cadastro: { uid, decision: 'approve' | 'reject' }. */
+/**
+ * Aprova ou recusa um cadastro: { uid, decision: 'approve' | 'reject' }. Recusar ou suspender também encerra a assinatura
+ * do plano; se o Asaas falhar, a decisão vale do mesmo jeito e warning traz o recado para a tela.
+ */
 export async function POST(req: Request) {
   const account = await verifyAccount(req);
   const refused = refuse(account);
@@ -62,9 +66,11 @@ export async function POST(req: Request) {
     return json({ error: 'Dados inválidos.' }, 400);
   }
   try {
-    const result = await decideApproval(getAdminDb(), account.email, body.uid, body.decision);
+    const db = getAdminDb();
+    const result = await decideApproval(db, account.email, body.uid, body.decision);
     if (!result.ok) return json({ error: result.error }, result.status);
-    return json({ approval: result.approval, emailed: result.emailed });
+    const warning = result.approval === 'rejected' ? await endPlanOnSuspension(db, String(body.uid)) : null;
+    return json({ approval: result.approval, emailed: result.emailed, ...(warning ? { warning } : {}) });
   } catch (error) {
     reportServerError('Aprovação: falha ao registrar a decisão.', error);
     return json({ error: 'Não foi possível registrar a decisão agora. Tente de novo em instantes.' }, 503);

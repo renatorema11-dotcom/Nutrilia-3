@@ -8,7 +8,7 @@ import { useAuth } from './auth-provider';
 import { db } from '@/lib/firebase';
 import { getUserData } from '@/lib/db';
 import { WATER_GOAL_ML, mealsDoneToday, waterToday } from '@/lib/daily-log';
-import { todayMealsOf } from '@/lib/plan-text';
+import { loadTodayMeals } from '@/lib/patient-menus';
 
 const liters = (ml: number) => `${(ml / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} L`;
 
@@ -26,8 +26,9 @@ export function Achievements() {
     let active = true;
     // As refeições do dia são as mesmas que o diário alimentar mostra.
     getUserData(user.uid)
-      .then((data) => {
-        if (active) setPlannedMeals(todayMealsOf(data).map((meal) => meal.name));
+      .then(loadTodayMeals)
+      .then((meals) => {
+        if (active) setPlannedMeals(meals.map((meal) => meal.name));
       })
       .catch((error) => {
         console.error(error);

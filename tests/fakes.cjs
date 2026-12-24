@@ -41,7 +41,9 @@ function createFirestore() {
     };
   };
   const query = (col, filters) => {
-    const test = (data, [field, op, value]) => (op === '==' ? data[field] === value : op === '>=' ? data[field] >= value : data[field] <= value);
+    // Campo dentro de um mapa, como 'subscription.id', vale como no Firestore.
+    const valueOf = (data, field) => field.split('.').reduce((value, key) => value?.[key], data);
+    const test = (data, [field, op, value]) => (op === '==' ? valueOf(data, field) === value : op === '>=' ? valueOf(data, field) >= value : valueOf(data, field) <= value);
     return {
       where: (field, op, value) => query(col, [...filters, [field, op, value]]),
       get: async () => ({
@@ -61,7 +63,21 @@ function createFirestore() {
       add: async (data) => { const id = `auto-${++added}`; store.set(`${col}/${id}`, structuredClone(data)); return docRef(col, id); },
     };
   }
-  const db = { collection: collectionOf };
+  // Transação simulada: uma de cada vez, leituras antes das gravações (como o Firestore exige) e tudo gravado no fim.
+  let queue = Promise.resolve();
+  const runTransaction = (work) => {
+    const run = queue.then(async () => {
+      const writes = [];
+      const write = (method) => (ref, ...args) => { writes.push(() => ref[method](...args)); };
+      const get = (target) => { if (writes.length) throw new Error('transação: leitura depois de gravação'); return target.get(); };
+      const result = await work({ get, set: write('set'), update: write('update'), delete: write('delete') });
+      for (const apply of writes) await apply();
+      return result;
+    });
+    queue = run.catch(() => {});
+    return run;
+  };
+  const db = { collection: collectionOf, runTransaction };
   return { store, db, FieldValue: { arrayUnion: (...items) => ({ arrayUnion: items }), delete: () => DELETE } };
 }
 

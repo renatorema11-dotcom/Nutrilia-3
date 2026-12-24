@@ -10,6 +10,7 @@ import { ApiError, postJson } from '@/lib/api-client';
 import { AliFoodLogs } from '@/components/ali-food-logs';
 import { ConsultationNotes } from '@/components/consultation-notes';
 import { ClinicalProfile } from '@/components/clinical-profile';
+import { CreativeMenuReview } from '@/components/creative-menu-review';
 import { PlanDayTotals, PlanMealTotals } from '@/components/plan-nutrition';
 import { ExcelDownloadButton } from '@/components/excel-download';
 import { formatDayKey, formatKgShort, localDayKey } from '@/lib/format';
@@ -345,6 +346,7 @@ export default function PatientProfile() {
         </div>
 
         <div className="lg:col-span-2 space-y-6">
+          <CreativeMenuReview key={patient.id} patientId={patient.id} />
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle>Plano Alimentar</CardTitle>

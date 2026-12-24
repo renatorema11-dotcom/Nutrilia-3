@@ -22,10 +22,15 @@ import { useAuth } from '@/components/auth-provider';
 import { PremiumButton, usePremium } from '@/components/premium';
 import { getUserData, updateUserData } from '@/lib/db';
 import { dailyKey, isSameDay } from '@/lib/daily-log';
+import { fetchPatientMenus } from '@/lib/patient-menus';
+import type { PatientMenu } from '@/lib/creative-menus';
 import { mealsFromPlanText, planDayIndexForToday, planDayMeals, planDaysToMarkdown, planTextToMarkdown, type PlanMeal } from '@/lib/plan-text';
 
 /** O que a pessoa marcou hoje, no mesmo registro do diário alimentar e das conquistas do dia. */
 type DiaryEntries = Record<string, { status?: string | null; notes?: string; [key: string]: unknown }>;
+
+/** Vai no cartão e no PDF: diz que houve apoio de IA e que a nutricionista conferiu. */
+const MENU_NOTICE = 'Cardápio sugerido com apoio de IA e revisado pela sua nutricionista';
 
 const isDone = (entry: DiaryEntries[string] | undefined) => entry?.status === 'followed' || entry?.status === 'different';
 
@@ -99,7 +104,7 @@ function PlanCard({
 
   const days: any[] = useMemo(() => (Array.isArray(plan.days) ? plan.days : []), [plan.days]);
   const todayIndex = planDayIndexForToday(days);
-  // Plano da nutricionista: as refeições de hoje são as do grupo de dias de hoje. Cardápio salvo: as que estão no texto.
+  // Plano da nutricionista: as refeições de hoje são as do grupo de dias de hoje. Cardápio criativo aprovado: as que estão no texto.
   const meals = days.length ? planDayMeals(days[todayIndex]) : mealsFromPlanText(plan.content);
   const otherDays = days.filter((_, index) => index !== todayIndex);
   const fullText = days.length ? planDaysToMarkdown(days) : planTextToMarkdown(plan.content);
@@ -123,10 +128,10 @@ function PlanCard({
           </div>
           <div>
             <CardTitle className="text-lg text-emerald-950 font-bold">
-              {plan.title || `Cardápio criativo (${plan.objective || 'Saúde e nutrição'})`}
+              {plan.title}
             </CardTitle>
             <p className="text-xs text-emerald-700">
-              {days.length ? 'Marque as refeições de hoje' : 'Sugestão da IA, não substitui o plano da sua nutricionista'}
+              {plan.content ? MENU_NOTICE : 'Marque as refeições de hoje'}
             </p>
           </div>
         </div>
@@ -202,7 +207,10 @@ function PlanCard({
         ))}
 
         {/* O texto todo: aberto quando o cardápio não tem refeições separadas; é também o que vai para o PDF. */}
-        <div ref={printRef} className="hidden"><Markdown>{fullText}</Markdown></div>
+        <div ref={printRef} className="hidden">
+          {plan.content && <p>{MENU_NOTICE}.</p>}
+          <Markdown>{fullText}</Markdown>
+        </div>
         {fullText && !days.length && (
           <div className="pt-4 border-t border-slate-100">
             {meals.length > 0 && (
@@ -229,7 +237,8 @@ function PlanCard({
 }
 
 export default function PatientPlan() {
-  const [savedPlans, setSavedPlans] = useState<any[]>([]);
+  const [menus, setMenus] = useState<PatientMenu[]>([]);
+  const [menusError, setMenusError] = useState(false);
   const [currentPlan, setCurrentPlan] = useState<any | null>(null);
   const [entries, setEntries] = useState<DiaryEntries>({});
   const [loaded, setLoaded] = useState(false);
@@ -237,13 +246,15 @@ export default function PatientPlan() {
 
   useEffect(() => {
     if (!user) return;
-    getUserData(user.uid).then((data) => {
+    // Os cardápios criativos vêm do servidor; se falharem, o plano da nutricionista aparece do mesmo jeito.
+    const loadMenus = fetchPatientMenus().then((info) => setMenus(info.menus)).catch((error) => {
+      console.error(error);
+      setMenusError(true);
+    });
+    Promise.all([getUserData(user.uid), loadMenus]).then(([data]) => {
       const now = new Date();
       if (data?.foodDiary && isSameDay(data.foodDiary.date, now, now.toLocaleDateString())) {
         setEntries(data.foodDiary.entries || {});
-      }
-      if (Array.isArray(data?.savedPlans)) {
-        setSavedPlans(data.savedPlans.filter((plan: any) => plan && typeof plan === 'object' && 'id' in plan));
       }
       setCurrentPlan(data?.currentPlan || null);
       setLoaded(true);
@@ -272,15 +283,32 @@ export default function PatientPlan() {
       days: currentPlan.days,
     });
   }
-  allPlans.push(...savedPlans);
+  for (const menu of menus) {
+    if (menu.status === 'approved') allPlans.push({ id: menu.id, title: 'Cardápio criativo', date: menu.decidedAt, content: menu.text });
+  }
+  const waiting = menus.filter((menu) => menu.status === 'pending').length;
+  const notices = (waiting > 0 || menusError) && (
+    <div className="space-y-2">
+      {waiting > 0 && (
+        <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+          {waiting === 1 ? 'Cardápio criativo enviado para a sua nutricionista. Aparece aqui quando ela aprovar.' : `${waiting} cardápios criativos enviados para a sua nutricionista. Aparecem aqui quando ela aprovar.`}
+        </p>
+      )}
+      {menusError && <p role="alert" className="text-sm text-red-700">Não foi possível carregar os cardápios criativos agora. Abra esta página de novo em instantes.</p>}
+    </div>
+  );
 
   if (allPlans.length === 0) {
     return (
-      <div className="text-center py-12 bg-white rounded-xl border border-slate-200 shadow-xs p-8 max-w-xl mx-auto my-8">
-        <Utensils className="w-12 h-12 text-emerald-500 mx-auto mb-3 opacity-80" />
-        <h2 className="text-xl font-bold text-slate-900">Você ainda não tem um plano alimentar</h2>
-        <p className="text-slate-600 mt-2 text-sm">O plano aparece aqui assim que a sua nutricionista aprovar.</p>
-        <p className="text-slate-500 text-xs mt-1">Enquanto isso, você pode gerar um cardápio criativo no Dashboard.</p>
+      <div className="max-w-xl mx-auto my-8 space-y-4">
+        {notices}
+        <div className="text-center py-12 bg-white rounded-xl border border-slate-200 shadow-xs p-8">
+          <Utensils className="w-12 h-12 text-emerald-500 mx-auto mb-3 opacity-80" />
+          <h2 className="text-xl font-bold text-slate-900">Você ainda não tem um plano alimentar</h2>
+          <p className="text-slate-600 mt-2 text-sm">O plano aparece aqui assim que a sua nutricionista aprovar.</p>
+          <p className="text-slate-500 text-xs mt-1">Enquanto isso, você pode pedir um cardápio criativo no painel inicial. Ela confere antes de ele aparecer aqui.</p>
+        </div>
       </div>
     );
   }
@@ -293,6 +321,8 @@ export default function PatientPlan() {
           Marque cada <strong className="text-emerald-700 font-semibold">Refeição realizada</strong> para acompanhar o seu dia. As marcações recomeçam a cada dia.
         </p>
       </div>
+
+      {notices}
 
       <div className="space-y-8">
         {allPlans.map((plan) => (

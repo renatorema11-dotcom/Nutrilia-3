@@ -74,6 +74,8 @@ export default function ApprovalsPage() {
       const done = decision === 'approve' ? `${item.name} foi aprovado(a) e já pode usar a área de nutricionista.` : `O cadastro de ${item.name} foi recusado.`;
       setNotice(data?.emailed ? `${done} O aviso seguiu por e-mail.` : `${done} O e-mail de aviso não saiu (conecte o Google em "Minha Ali"); avise a pessoa por fora.`);
       await load();
+      // Recusou, mas a assinatura do plano não foi encerrada no Asaas: o recado fica na tela.
+      if (typeof data?.warning === 'string') setError(data.warning);
     } catch {
       setError('Não foi possível registrar a decisão agora.');
     } finally {
@@ -155,7 +157,7 @@ export default function ApprovalsPage() {
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               <Link href="/admin/exclusoes" className="text-xs font-semibold text-teal-700 hover:text-teal-800">Ver pedidos de exclusão de conta</Link>
               <Link href="/admin/erros" className="text-xs font-semibold text-teal-700 hover:text-teal-800">Ver erros do servidor</Link>
-              <Link href="/admin/premium" className="text-xs font-semibold text-teal-700 hover:text-teal-800">Dar Premium de cortesia</Link>
+              <Link href="/admin/premium" className="text-xs font-semibold text-teal-700 hover:text-teal-800">Dar cortesia (Premium ou plano)</Link>
             </div>
           </div>
           <div className="flex items-center gap-2">

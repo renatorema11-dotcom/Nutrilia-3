@@ -267,6 +267,16 @@ function calcAvoidList(value: unknown): CalcAvoid[] {
   return list;
 }
 
+/** Itens de um cardápio em texto (uma linha por alimento) que citam o que a ficha manda evitar, para a tela destacar. */
+export function textFlags(text: string, avoid: { label: string; term: string }[]): { label: string; term: string; item: string }[] {
+  const entries = calcAvoidList(avoid);
+  return text.split('\n').flatMap((line) => {
+    const item = cleanText(line.replace(/^[\s#*-]+/, ''), 200);
+    const words = normalizeName(item).split(' ').filter(Boolean);
+    return words.length ? entries.filter((entry) => calcMentions(words, entry.words)).map((entry) => ({ label: entry.label, term: entry.term, item })) : [];
+  }).slice(0, CALC_FLAGS_MAX);
+}
+
 export interface CalcPlanFlag { label: string; term: string; item: string; day: string; meal: string }
 
 /**

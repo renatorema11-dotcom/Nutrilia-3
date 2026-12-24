@@ -1,13 +1,16 @@
-import { json, verifyCaller } from '@/lib/firebase-admin';
+import { getAdminDb, json, verifyCaller } from '@/lib/firebase-admin';
 import { allowRequest } from '@/lib/ai-guard';
-import { createAliSession } from '@/lib/ali-session';
+import { openAliSession } from '@/lib/ali-session';
+import { reportServerError } from '@/lib/server-alerts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
  * Entrega a credencial de uma conversa com a Ali a quem está logado: paciente fala com a Ali dos pacientes,
- * nutricionista com a Ali dela. Sem a chave da ElevenLabs no servidor responde 503, e a tela segue pelo caminho antigo.
+ * nutricionista com a Ali dela. Por voz, só depois de reservar a cota: a resposta traz o sessionId, que a tela usa nos
+ * avisos de /api/ali/voice, e o tempo máximo da conversa. Cota esgotada responde 402. Por texto não há cota; sem a
+ * chave da ElevenLabs no servidor responde 503, e só o texto segue pelo caminho antigo (identificador do agente).
  */
 export async function POST(req: Request) {
   const caller = await verifyCaller(req);
@@ -22,7 +25,11 @@ export async function POST(req: Request) {
   } catch {
     return json({ error: 'Dados inválidos.' }, 400);
   }
-  const session = await createAliSession(caller.role, mode);
-  if (!session.ok) return json({ error: 'A Ali está indisponível no momento.', reason: session.reason }, session.status);
-  return json(session.signedUrl ? { signedUrl: session.signedUrl } : { conversationToken: session.conversationToken });
+  try {
+    const reply = await openAliSession(getAdminDb(), caller, mode);
+    return json(reply.body, reply.status);
+  } catch (error) {
+    reportServerError('Ali: falha ao abrir a conversa.', error);
+    return json({ error: 'A Ali está indisponível no momento.', reason: 'unavailable' }, 503);
+  }
 }

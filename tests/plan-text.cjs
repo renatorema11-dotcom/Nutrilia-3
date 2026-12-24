@@ -84,13 +84,15 @@ check('vale o grupo de hoje, em Brasília; sem pista, o primeiro', () => {
   assert.equal(run("planDayIndexForToday([{ name: 'Plano' }, { name: 'Outro' }], new Date('2026-11-07T15:00:00Z'))"), 0);
 });
 
-check('refeições de hoje: o plano aprovado vem antes do cardápio salvo', () => {
+check('refeições de hoje: o plano vem antes do cardápio aprovado, e cardápio salvo sem aprovação não conta', () => {
   context.groups = [{ name: 'Segunda a Sexta', meals: [{ name: 'Almoço', time: '12:00', items: ['Arroz'] }] }, { name: 'Fim de Semana', meals: [{ name: 'Churrasco', items: ['Carne'] }] }];
-  context.saved = [{ id: '1', content: '## Lanche da tarde\n- Fruta' }];
+  context.approved = '## Lanche da tarde\n- Fruta';
+  context.saved = [{ id: '1', content: '## Ceia\n- Chá' }];
   const names = (code) => plain(run(code)).map((meal) => meal.name);
-  assert.deepEqual(names("todayMealsOf({ currentPlan: { days: groups }, savedPlans: saved }, new Date('2026-11-06T15:00:00Z'))"), ['Almoço']);
-  assert.deepEqual(names("todayMealsOf({ currentPlan: { days: groups } }, new Date('2026-11-07T15:00:00Z'))"), ['Churrasco']);
-  assert.deepEqual(names('todayMealsOf({ currentPlan: null, savedPlans: saved })'), ['Lanche da tarde']);
+  assert.deepEqual(names("todayMealsOf({ currentPlan: { days: groups } }, approved, new Date('2026-11-06T15:00:00Z'))"), ['Almoço']);
+  assert.deepEqual(names("todayMealsOf({ currentPlan: { days: groups } }, '', new Date('2026-11-07T15:00:00Z'))"), ['Churrasco']);
+  assert.deepEqual(names('todayMealsOf({ currentPlan: null, savedPlans: saved }, approved)'), ['Lanche da tarde']);
+  assert.deepEqual(names('todayMealsOf({ currentPlan: null, savedPlans: saved })'), []);
   assert.deepEqual(names('todayMealsOf({})'), []);
   assert.deepEqual(names('todayMealsOf(null)'), []);
 });

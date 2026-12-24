@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { CheckCircle2, Loader2, Wallet } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input } from '@/components/ui';
@@ -93,7 +94,7 @@ export default function FinancePage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2"><Wallet className="w-6 h-6 text-teal-600" /> Financeiro</h1>
         <p className="text-slate-600 mt-1">
-          Receba as consultas pelo app. Você não paga mensalidade: o NutriAli fica com 10% de cada pagamento e o resto vai direto para a sua conta no Asaas. Exemplo: numa consulta de R$ 150, a taxa do Asaas sai primeiro e, do restante, cerca de R$ 15 ficam com o NutriAli.
+          Receba as consultas pelo app, sem comissão: o valor vai direto para a sua conta no Asaas. Só sai a taxa do pagamento (Pix, boleto ou cartão), que é do Asaas.
         </p>
       </div>
 
@@ -105,7 +106,7 @@ export default function FinancePage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {card('Você recebeu no mês', money(finance.month.nutritionist), `${finance.month.count} consulta(s) paga(s) pelo app`)}
-        {card('Comissão do NutriAli no mês', money(finance.month.commission), '10% do valor líquido de cada pagamento')}
+        {card('Pago pelos pacientes no mês', money(finance.month.gross), 'Valor cheio, antes da taxa do pagamento')}
         {card('Total recebido pelo app', money(finance.total.nutritionist), `${finance.total.count} consulta(s) desde o início`)}
       </div>
 
@@ -206,7 +207,7 @@ export default function FinancePage() {
             </div>
           )}
           <p className="text-xs text-slate-500 mt-4">
-            A taxa do Asaas (Pix, boleto ou cartão) é descontada antes da divisão: você recebe 90% do valor líquido e o NutriAli, 10%. Valores &quot;estimados&quot; ficam exatos quando o Asaas confirma o pagamento.
+            &quot;Você recebe&quot; já vem sem a taxa do Asaas (Pix, boleto ou cartão). Valores &quot;estimados&quot; ficam exatos quando o Asaas confirma o pagamento. A mensalidade do seu plano não aparece aqui: ela fica em <Link href="/nutritionist/plano" className="font-semibold text-teal-700 underline">Meu plano</Link>.
           </p>
         </CardContent>
       </Card>

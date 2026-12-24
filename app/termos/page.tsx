@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: 'As regras de uso do NutriAli para nutricionistas e pacientes: contas, inteligência artificial, planos, cancelamento e responsabilidades.',
 };
 
-const TERMS_VERSION_LABEL = '29 de outubro de 2026';
+const TERMS_VERSION_LABEL = '24 de dezembro de 2026';
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <section className="space-y-2">
@@ -56,6 +56,7 @@ export default function TermsPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>Os rascunhos de plano, as dicas, as análises de foto de refeição e as respostas da Ali são feitos por inteligência artificial e podem conter erros.</li>
             <li>Um plano alimentar só vale depois de revisado e aprovado pela nutricionista. Diagnóstico e prescrição são sempre dela.</li>
+            <li>As sugestões de cardápio que o paciente pede à inteligência artificial só aparecem para ele depois que a nutricionista revisa e aprova.</li>
             <li>A Ali não faz diagnóstico, não prescreve e não muda o plano aprovado. Ela tira dúvidas sobre o plano, registra informações e encaminha pedidos.</li>
             <li><strong>O NutriAli não é um serviço de emergência.</strong> Em caso de mal-estar ou urgência, ligue 192 (SAMU) ou procure um serviço de saúde.</li>
           </ul>
@@ -63,7 +64,7 @@ export default function TermsPage() {
 
         <Section title="5. Responsabilidades da nutricionista">
           <ul className="list-disc space-y-1 pl-5">
-            <li>Atuar de acordo com o Código de Ética e as resoluções do Conselho Federal de Nutricionistas, inclusive no atendimento a distância.</li>
+            <li>Atuar de acordo com o Código de Ética e as resoluções do Conselho Federal de Nutrição, inclusive no atendimento a distância.</li>
             <li>Revisar e aprovar tudo o que for para o paciente e manter corretos os dados que cadastra.</li>
             <li>Cadastrar só pacientes que concordaram em ser acompanhados pelo NutriAli e tratar os dados deles com sigilo profissional.</li>
             <li>Responder pelos e-mails, convites e consultas que pedir à Ali, inclusive os enviados pelo Google que ela conectar.</li>
@@ -85,11 +86,15 @@ export default function TermsPage() {
           </ul>
         </Section>
 
-        <Section title="8. Valores, comissão e Premium">
+        <Section title="8. Valores, planos e Premium">
           <ul className="list-disc space-y-1 pl-5">
-            <li>Para nutricionistas, o NutriAli não cobra mensalidade. Quando o paciente paga uma consulta ou outro serviço pelo aplicativo, o NutriAli fica com 10% do valor líquido (depois da taxa do meio de pagamento) e o restante vai automaticamente para a conta da nutricionista no Asaas.</li>
+            <li>Para nutricionistas, o plano Grátis vale para até 5 pacientes, sem prazo. Os planos Profissional (até 40 pacientes) e Avançado (sem limite de pacientes) são assinaturas mensais opcionais, pelo valor informado no aplicativo.</li>
+            <li>Se a carteira passar do limite do plano, nenhum paciente é apagado nem bloqueado: só não dá para cadastrar pacientes novos até mudar de plano.</li>
+            <li>O NutriAli não cobra comissão sobre a consulta. Quando o paciente paga a consulta pelo aplicativo, o valor vai para a conta da nutricionista no Asaas, descontada a taxa do meio de pagamento.</li>
+            <li>Para pacientes, o aplicativo é gratuito. O NutriAli Premium é uma assinatura mensal opcional, pelo valor informado no aplicativo, que libera funções extras.</li>
+            <li>A conversa por voz com a Ali tem uma cota de minutos, conforme o plano da nutricionista ou o Premium do paciente. Quando a cota acaba, a conversa continua por texto.</li>
+            <li>As assinaturas podem ser canceladas quando a pessoa quiser, sem multa, e valem até o fim do período já pago. Quem assina pode desistir em até 7 dias da contratação e receber o dinheiro de volta, pedindo pelo e-mail {mail}.</li>
             <li>Os pagamentos são processados pelo Asaas, instituição de pagamento. Prazos de recebimento, taxas e estornos seguem as regras do Asaas.</li>
-            <li>Para pacientes, o aplicativo é gratuito. O NutriAli Premium é uma assinatura opcional, pelo valor informado no aplicativo, que libera funções extras. Ela pode ser cancelada quando o paciente quiser, sem multa, e vale até o fim do período já pago.</li>
             <li>Pedidos de reembolso de consultas pagas pelo app são analisados pela nutricionista; quando houver estorno, ele é feito pelo Asaas.</li>
           </ul>
         </Section>

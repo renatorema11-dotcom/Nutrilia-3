@@ -37,9 +37,9 @@ export default function PrivacyPage() {
         <Section title="2. Que dados tratamos">
           <ul className="list-disc space-y-1 pl-5">
             <li><strong>Cadastro:</strong> nome, e-mail, foto (se você enviar) e, no caso de nutricionistas, telefone e CRN.</li>
-            <li><strong>Dados de saúde (dados sensíveis):</strong> idade, peso, altura, medidas, objetivo, plano alimentar, refeições e fotos de refeições que você registra, água, humor, consultas, a ficha clínica que a sua nutricionista preenche (alergias, intolerâncias, restrições alimentares, condições de saúde, medicamentos e suplementos) e as conversas com a sua nutricionista e com a Ali.</li>
-            <li><strong>Uso do aplicativo:</strong> data do último acesso e o registro das ações da Ali, sem o conteúdo das mensagens. No caso de nutricionistas, também as preferências de trabalho e as pendências que elas pedem para a Ali lembrar.</li>
-            <li><strong>Pagamentos:</strong> a situação das cobranças do Premium e das consultas (em aberto, paga, estornada), os valores e o código do cliente no Asaas. O CPF de quem paga e os dados do cartão vão direto para o Asaas e não ficam guardados no NutriAli.</li>
+            <li><strong>Dados de saúde (dados sensíveis):</strong> idade, peso, altura, medidas, objetivo, plano alimentar, sugestões de cardápio que você pede, refeições e fotos de refeições que você registra, água, humor, consultas, a ficha clínica que a sua nutricionista preenche (alergias, intolerâncias, restrições alimentares, condições de saúde, medicamentos e suplementos) e as conversas com a sua nutricionista e com a Ali.</li>
+            <li><strong>Uso do aplicativo:</strong> data do último acesso, o registro das ações da Ali, sem o conteúdo das mensagens, e quantos minutos de voz foram usados com ela. No caso de nutricionistas, também as preferências de trabalho e as pendências que elas pedem para a Ali lembrar.</li>
+            <li><strong>Pagamentos:</strong> a situação das cobranças do Premium, dos planos das nutricionistas e das consultas (em aberto, paga, estornada), os valores e o código do cliente no Asaas. O CPF ou o CNPJ de quem paga e os dados do cartão vão direto para o Asaas e não ficam guardados no NutriAli.</li>
           </ul>
         </Section>
 
@@ -48,7 +48,7 @@ export default function PrivacyPage() {
             <li>Permitir que a nutricionista que você escolheu acompanhe o seu tratamento e monte e ajuste o seu plano alimentar.</li>
             <li>Fazer funcionar a Ali, a assistente por voz e por texto, e as análises por inteligência artificial, como a estimativa de calorias de uma foto de refeição.</li>
             <li>Enviar lembretes de consulta e avisos de mensagem nova, de plano novo e de resposta a pedido de consulta.</li>
-            <li>Cobrar o NutriAli Premium e as consultas pagas pelo aplicativo e repassar à nutricionista a parte dela.</li>
+            <li>Cobrar o NutriAli Premium, os planos das nutricionistas e as consultas pagas pelo aplicativo, que vão para a conta da nutricionista.</li>
             <li>Manter o aplicativo seguro e funcionando.</li>
           </ul>
           <p>Não vendemos os seus dados e não os usamos para publicidade.</p>
@@ -71,7 +71,7 @@ export default function PrivacyPage() {
               responder, sem o seu nome) e Hostinger (servidor onde o aplicativo funciona).
             </li>
             <li>
-              <strong>Asaas</strong>, instituição de pagamento: recebe o nome, o e-mail e o CPF de quem paga para cobrar o Premium e as consultas; e, quando a nutricionista
+              <strong>Asaas</strong>, instituição de pagamento: recebe o nome, o e-mail e o CPF ou o CNPJ de quem paga para cobrar o Premium, os planos das nutricionistas e as consultas; e, quando a nutricionista
               ativa os recebimentos, os dados da conta dela (CPF ou CNPJ, data de nascimento, telefone, endereço e renda), que também vão direto para o Asaas.
             </li>
             <li><strong>Google Tradutor</strong>, só quando você escolhe outro idioma no aplicativo: o texto da tela é enviado ao Google para ser traduzido.</li>

@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ConversationProvider, useConversation } from '@elevenlabs/react';
 import { Bot, Loader2, Mic, PhoneOff, Send, X } from 'lucide-react';
 import { auth, onAuthStateChanged } from '@/lib/firebase';
-import { aliSessionAuth } from '@/lib/api-client';
+import { ApiError, aliSessionAuth, aliVoiceNotice } from '@/lib/api-client';
+import { VOICE_WARN_SECONDS, voiceLeftLabel } from '@/lib/voice-meter';
+import { useAliVoice } from '@/hooks/use-ali-voice';
 import { describeDates } from '@/lib/agenda';
 
 // Agente da ElevenLabs só para nutricionistas (o dos pacientes é outro). O ID é público.
@@ -39,6 +42,9 @@ async function loadContext(token: string): Promise<Record<string, string>> {
 
 interface ChatMessage { id: number; role: 'user' | 'agent'; text: string }
 
+const VOICE_FAILED = 'Não deu para conectar a voz da Ali. Confira se o microfone está liberado para o NutriAli e tente de novo, ou escreva aqui embaixo.';
+const VOICE_ENDED = 'A conversa por voz foi encerrada. Toque no microfone para começar outra ou continue por escrito.';
+
 const SUGGESTIONS = ['Quais pacientes eu tenho?', 'O que eu tenho na agenda amanhã?', 'Quero mandar um e-mail para um paciente'];
 
 function AssistantPanel({ onClose }: { onClose: () => void }) {
@@ -52,6 +58,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
   const voiceSession = useRef(false);
   const sessionUid = useRef<string | null>(null);
   const expiryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
   const listEnd = useRef<HTMLDivElement | null>(null);
 
   const addMessage = (role: ChatMessage['role'], value: string) => {
@@ -67,8 +74,19 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     onError: () => setError('A conversa com a Ali foi interrompida. Tente de novo.'),
   });
 
+  // O tempo de voz acabou ou a conversa não abriu: desliga e explica. O saldo e a mensagem vêm do servidor.
+  const { summary, secondsLeft, talking, open: openVoice, close: closeVoice, reload: reloadVoice } = useAliVoice((reason) => {
+    endSession();
+    sessionUid.current = null;
+    setError(reason === 'connection' ? VOICE_FAILED : VOICE_ENDED);
+  });
+
+  // Um erro no meio da conversa por voz muda o status, mas ela segue aberta até desligar.
+  const connected = status === 'connected' || talking;
+
   const stop = () => {
     endSession();
+    closeVoice();
     sessionUid.current = null;
     pendingText.current = null;
     if (expiryTimer.current) clearTimeout(expiryTimer.current);
@@ -78,15 +96,19 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     const unsubscribe = onAuthStateChanged(auth, (current) => {
       if (sessionUid.current && current?.uid !== sessionUid.current) {
         endSession();
+        closeVoice();
         sessionUid.current = null;
       }
+      if (current) void reloadVoice();
     });
+    mounted.current = true;
     return () => {
+      mounted.current = false;
       unsubscribe();
       if (expiryTimer.current) clearTimeout(expiryTimer.current);
       endSession();
     };
-  }, [endSession]);
+  }, [endSession, closeVoice, reloadVoice]);
 
   // A primeira mensagem digitada espera a conexão ficar pronta.
   useEffect(() => {
@@ -108,30 +130,41 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
       if (!current || current.isAnonymous) throw new Error('sem login');
       const token = await current.getIdToken(true);
       const context = await loadContext(token);
-      // O servidor emite a credencial da conversa para quem está logado; sem ela, vale o identificador do agente.
-      const sessionAuth = await aliSessionAuth(token, withVoice ? 'voice' : 'text');
-      if (auth.currentUser?.uid !== current.uid) throw new Error('sessão mudou');
-      sessionUid.current = current.uid;
-      voiceSession.current = withVoice;
-      setVoice(withVoice);
       const dynamicVariables = { ...context, secret__nutritionistToken: token };
-      if (sessionAuth && 'conversationToken' in sessionAuth) {
-        startSession({ conversationToken: sessionAuth.conversationToken, dynamicVariables });
-      } else if (sessionAuth && 'signedUrl' in sessionAuth) {
-        startSession({ signedUrl: sessionAuth.signedUrl, textOnly: true, dynamicVariables });
+      const same = () => mounted.current && auth.currentUser?.uid === current.uid;
+      const start = () => {
+        sessionUid.current = current.uid;
+        voiceSession.current = withVoice;
+        setVoice(withVoice);
+        if (expiryTimer.current) clearTimeout(expiryTimer.current);
+      };
+      if (withVoice) {
+        // Por voz, o servidor reserva a cota antes de emitir a credencial; o tempo da conversa (no máximo 50 minutos)
+        // é contado a partir daqui.
+        const sessionAuth = await aliSessionAuth(token, 'voice');
+        if (!same()) {
+          void aliVoiceNotice(token, 'failed', sessionAuth.sessionId);
+          throw new Error('sessão mudou');
+        }
+        start();
+        startSession({ conversationToken: sessionAuth.conversationToken, dynamicVariables, ...openVoice(sessionAuth, token) });
       } else {
-        startSession({ agentId: NUTRITIONIST_AGENT_ID, textOnly: !withVoice, dynamicVariables });
+        // Por texto, sem a credencial do servidor vale o identificador do agente.
+        const sessionAuth = await aliSessionAuth(token, 'text');
+        if (!same()) throw new Error('sessão mudou');
+        start();
+        startSession({ ...(sessionAuth || { agentId: NUTRITIONIST_AGENT_ID }), textOnly: true, dynamicVariables });
+        // O login vale por uma hora: encerra antes disso para renovar na próxima conversa.
+        expiryTimer.current = setTimeout(() => {
+          stop();
+          setError('Comece uma nova conversa para renovar a sua sessão.');
+        }, 50 * 60 * 1000);
       }
-      // O login vale por uma hora: encerra antes disso para renovar na próxima conversa.
-      if (expiryTimer.current) clearTimeout(expiryTimer.current);
-      expiryTimer.current = setTimeout(() => {
-        stop();
-        setError('Comece uma nova conversa para renovar a sua sessão.');
-      }, 50 * 60 * 1000);
-    } catch {
+    } catch (failure) {
       sessionUid.current = null;
       pendingText.current = null;
-      setError('Não foi possível iniciar a Ali. Entre de novo com a sua conta e tente outra vez.');
+      if (failure instanceof ApiError && failure.reason === 'voice_quota') void reloadVoice();
+      setError(failure instanceof ApiError ? failure.message : 'Não foi possível iniciar a Ali. Entre de novo com a sua conta e tente outra vez.');
     } finally {
       setStarting(false);
     }
@@ -142,7 +175,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     if (!message || starting) return;
     setText('');
     addMessage('user', message);
-    if (status === 'connected') {
+    if (connected) {
       sendUserMessage(message);
     } else {
       pendingText.current = message;
@@ -150,7 +183,7 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const connected = status === 'connected';
+  const outOfVoice = !connected && summary?.remainingSeconds === 0;
   const busy = starting || status === 'connecting';
   const statusText = busy ? 'Conectando...'
     : connected && voice ? (isSpeaking ? 'A Ali está falando...' : 'Ouvindo você...')
@@ -198,21 +231,38 @@ function AssistantPanel({ onClose }: { onClose: () => void }) {
         <div ref={listEnd} />
       </div>
 
-      {error && <p role="alert" className="px-4 py-2 text-sm text-red-700 bg-red-50 border-t border-red-100">{error}</p>}
+      {/* A mensagem de voz esgotada já aparece no aviso abaixo. */}
+      {error && !(outOfVoice && error === summary?.message) && <p role="alert" className="px-4 py-2 text-sm text-red-700 bg-red-50 border-t border-red-100">{error}</p>}
+      {connected && secondsLeft !== null && secondsLeft <= VOICE_WARN_SECONDS && (
+        <p role="status" className="px-4 py-2 text-sm text-amber-900 bg-amber-50 border-t border-amber-100">
+          Falta menos de 1 minuto para a conversa por voz acabar. Por escrito, ela continua aqui.
+        </p>
+      )}
+      {outOfVoice && (
+        <p role="status" className="px-4 py-2 text-sm text-amber-900 bg-amber-50 border-t border-amber-100">
+          {summary?.message}{' '}
+          <Link href="/nutritionist/plano" onClick={() => { stop(); onClose(); }} className="font-semibold underline underline-offset-2">Ver os planos</Link>
+        </p>
+      )}
 
-      <form onSubmit={(event) => { event.preventDefault(); send(text); }} className="flex items-center gap-2 p-3 border-t border-slate-200 bg-white">
+      <form onSubmit={(event) => { event.preventDefault(); send(text); }} className="flex items-center gap-2 px-3 pt-3 pb-2 border-t border-slate-200 bg-white">
         <input value={text} onChange={(event) => setText(event.target.value)} maxLength={1000} aria-label="Mensagem para a Ali"
           placeholder="Escreva para a Ali..." className="flex-1 min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20" />
         <button type="submit" disabled={!text.trim() || starting} aria-label="Enviar mensagem"
           className="shrink-0 h-10 w-10 flex items-center justify-center rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50">
           <Send className="w-4 h-4" />
         </button>
-        <button type="button" onClick={() => (connected ? stop() : void begin(true))} disabled={busy}
+        <button type="button" onClick={() => (connected ? stop() : void begin(true))} disabled={busy || outOfVoice}
           aria-label={connected ? 'Encerrar a conversa' : 'Falar com a Ali'} title={connected ? 'Encerrar a conversa' : 'Falar com a Ali'}
           className={`shrink-0 h-10 w-10 flex items-center justify-center rounded-lg text-white disabled:opacity-50 ${connected ? 'bg-red-500 hover:bg-red-600' : 'bg-slate-700 hover:bg-slate-800'}`}>
           {connected ? <PhoneOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
         </button>
       </form>
+      <p className="px-3 pb-3 text-xs text-slate-500 bg-white">
+        {connected && secondsLeft !== null ? `${voiceLeftLabel(secondsLeft)}. `
+          : summary && !outOfVoice ? `${voiceLeftLabel(summary.remainingSeconds)}${summary.period === 'once' ? ' para experimentar' : ' neste mês'}. ` : ''}
+        A <span translate="no">Ali</span> é uma inteligência artificial de apoio. Confira o que a <span translate="no">Ali</span> sugerir antes de usar.
+      </p>
     </div>
   );
 }

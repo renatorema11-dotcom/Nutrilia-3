@@ -1,10 +1,10 @@
 // Testa as consultas pagas pelo app (lib/consultation-payments.ts): preço, conta da nutricionista no Asaas, cobrança
-// com a divisão de 90% para ela e 10% para o NutriAli, baixa pelo aviso do Asaas e o painel Financeiro.
+// sem comissão (100% do valor líquido para ela), baixa pelo aviso do Asaas e o painel Financeiro.
 // O Asaas e o banco são simulados: nada externo é chamado.
 const assert = require('node:assert/strict');
 const { createFirestore, loadLib } = require('./fakes.cjs');
 
-const context = loadLib(['premium.ts', 'asaas-client.ts', 'consultation-payments.ts', 'asaas.ts'], {
+const context = loadLib(['plans.ts', 'nutritionist-plan.ts', 'premium.ts', 'asaas-client.ts', 'consultation-payments.ts', 'asaas.ts'], {
   Intl,
   process: { env: { ASAAS_WEBHOOK_TOKEN: 'token-do-webhook-de-teste-123' } },
 });
@@ -53,9 +53,12 @@ async function check(name, fn) { await fn(); count++; }
     assert.equal(lib.validPrice(9.99), null);
     assert.equal(lib.validPrice('5001'), null);
     assert.equal(lib.validPrice('abc'), null);
-    assert.deepEqual(plain(lib.splitValue(100)), { nutritionist: 90, commission: 10 });
-    assert.deepEqual(plain(lib.splitValue(150)), { nutritionist: 135, commission: 15 });
-    assert.deepEqual(plain(lib.splitValue(99.99)), { nutritionist: 89.99, commission: 10 });
+    assert.equal(lib.NUTRITIONIST_PERCENT, 100);
+    assert.deepEqual(plain(lib.splitValue(100)), { nutritionist: 100, commission: 0 });
+    assert.deepEqual(plain(lib.splitValue(99.99)), { nutritionist: 99.99, commission: 0 });
+    // Cobrança antiga, de quando havia comissão.
+    assert.deepEqual(plain(lib.splitValue(150, 10)), { nutritionist: 135, commission: 15 });
+    assert.deepEqual(plain(lib.splitValue(99.99, 10)), { nutritionist: 89.99, commission: 10 });
     assert.equal(lib.validCnpj('11.222.333/0001-81'), '11222333000181');
     assert.equal(lib.validCnpj('11.222.333/0001-82'), null);
     assert.equal(lib.validCnpj('00.000.000/0000-00'), null);
@@ -105,7 +108,7 @@ async function check(name, fn) { await fn(); count++; }
     assert.equal('birthDate' in asaas2.calls[0].body, false);
   });
 
-  await check('pagar a consulta: só com a nutricionista recebendo, pede CPF na primeira vez e cobra com 90% para a carteira dela', async () => {
+  await check('pagar a consulta: só com a nutricionista recebendo, pede CPF na primeira vez e cobra com 100% para a carteira dela', async () => {
     const { db, store } = await setup();
     const asaas = fakeAsaas({
       'POST /customers': { id: 'cus_1' },
@@ -129,11 +132,12 @@ async function check(name, fn) { await fn(); count++; }
     assert.deepEqual(plain(charge.body), {
       customer: 'cus_1', billingType: 'UNDEFINED', value: 150, dueDate: '2026-11-01',
       description: 'Consulta nutricional em 10/11/2026 às 14:30', externalReference: 'consulta:n1_man_1',
-      split: [{ walletId: WALLET, percentualValue: 90 }],
+      split: [{ walletId: WALLET, percentualValue: 100 }],
     });
     const record = store.get('consultationPayments/n1_man_1');
     assert.equal(record.status, 'pending');
     assert.equal(record.value, 150);
+    assert.equal(record.commissionPercent, 0);
     assert.equal(record.patientUid, 'p1');
     assert.deepEqual(store.get('users/p1').appointments[0].payment, { status: 'pending', value: 150 });
     assert.deepEqual(store.get('users/n1').appointments[0].payment, { status: 'pending', value: 150 });
@@ -154,7 +158,7 @@ async function check(name, fn) { await fn(); count++; }
     assert.equal((await lib.startConsultationPayment(db, 'p1', 'ana@exemplo.com', { appointmentId: 'evt_outro' }, asaas.request, NOW)).status, 404);
   });
 
-  await check('aviso do Asaas: confere o pagamento, dá a consulta como paga nas duas listas e o Financeiro mostra os 90% e os 10%', async () => {
+  await check('aviso do Asaas: confere o pagamento, dá a consulta como paga nas duas listas e o Financeiro mostra todo o valor líquido para ela', async () => {
     const { db, store } = await setup();
     await lib.savePrice(db, 'n1', 150, NOW);
     await lib.linkWallet(db, 'n1', WALLET, NOW);
@@ -179,8 +183,8 @@ async function check(name, fn) { await fn(); count++; }
     const finance = plain(await lib.nutritionistFinance(db, 'n1', paidAt));
     assert.equal(finance.price, 150);
     assert.equal(finance.enabled, true);
-    // A divisão sai do valor líquido (R$ 146,01, já sem a taxa do Asaas): 90% para ela, 10% de comissão.
-    assert.deepEqual(finance.month, { count: 1, gross: 150, nutritionist: 131.41, commission: 14.6 });
+    // O valor líquido (R$ 146,01, já sem a taxa do Asaas) é todo dela.
+    assert.deepEqual(finance.month, { count: 1, gross: 150, nutritionist: 146.01, commission: 0 });
     assert.deepEqual(finance.total, finance.month);
     assert.equal(finance.payments.length, 1);
     assert.equal(finance.payments[0].status, 'paid');
@@ -198,5 +202,18 @@ async function check(name, fn) { await fn(); count++; }
     assert.equal(await lib.handleAsaasEvent(db, { id: 'evt_c3', event: 'PAYMENT_REFUNDED', payment: { id: 'x', externalReference: 'consulta:outra' } }, asaas.request, paidAt), 'ignorado');
   });
 
-  console.log(`${count} verificações das consultas pagas e da comissão passaram. Nada externo foi chamado.`);
+  await check('cobrança antiga, sem a comissão guardada, conta como 10% no painel; a nova conta a que foi guardada', async () => {
+    const { db } = createFirestore();
+    const base = { nutritionistId: 'n1', patientUid: 'p1', patientName: 'Ana', status: 'paid', paidAt: NOW.toISOString(), value: 150, netValue: 146.01, createdAt: NOW.toISOString() };
+    await db.collection('consultationPayments').doc('antiga').set(base);
+    const old = plain(await lib.nutritionistFinance(db, 'n1', NOW));
+    assert.deepEqual(old.month, { count: 1, gross: 150, nutritionist: 131.41, commission: 14.6 });
+    await db.collection('consultationPayments').doc('nova').set({ ...base, commissionPercent: 0 });
+    const both = plain(await lib.nutritionistFinance(db, 'n1', NOW));
+    assert.deepEqual(both.month, { count: 2, gross: 300, nutritionist: 277.42, commission: 14.6 });
+    assert.equal(both.payments.find((row) => row.id === 'nova').nutritionistAmount, 146.01);
+    assert.equal(both.payments.find((row) => row.id === 'antiga').nutritionistAmount, 131.41);
+  });
+
+  console.log(`${count} verificações das consultas pagas sem comissão passaram. Nada externo foi chamado.`);
 })().catch((error) => { console.error(error); process.exit(1); });
