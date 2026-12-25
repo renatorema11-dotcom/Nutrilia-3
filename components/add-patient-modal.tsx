@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Button, Input } from '@/components/ui';
-import { X, UserPlus, Loader2, Copy, Check } from 'lucide-react';
-import { createPatient, Patient } from '@/lib/patients';
+import { X, UserPlus, Users, Loader2, Copy, Check } from 'lucide-react';
+import { createPatient, patientLimitNotice, Patient } from '@/lib/patients';
 
 interface AddPatientModalProps {
   isOpen: boolean;
@@ -26,12 +27,22 @@ export function AddPatientModal({ isOpen, onClose, onPatientAdded }: AddPatientM
   const [error, setError] = useState('');
   const [createdPassword, setCreatedPassword] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Aviso de que o plano da nutricionista não tem mais vaga; o que ela já digitou continua guardado.
+  const [limitNotice, setLimitNotice] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let current = true;
+    void patientLimitNotice().then((notice) => { if (current) setLimitNotice(notice); });
+    return () => { current = false; };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleClose = () => {
     setCreatedPassword(null);
     setCopied(false);
+    setError('');
     onClose();
   };
 
@@ -73,6 +84,14 @@ export function AddPatientModal({ isOpen, onClose, onPatientAdded }: AddPatientM
 
     setLoading(true);
     try {
+      // Confere de novo na hora de cadastrar: ela pode ter cadastrado outra pessoa com esta janela aberta.
+      const notice = await patientLimitNotice();
+      setLimitNotice(notice);
+      if (notice) {
+        // Com a senha do último cadastro ainda na tela, o aviso entra no formulário para não escondê-la.
+        setError(notice);
+        return;
+      }
       const newPatient = await createPatient({
         name: formData.name.trim(),
         email: formData.email.trim(),
@@ -131,7 +150,23 @@ export function AddPatientModal({ isOpen, onClose, onPatientAdded }: AddPatientM
           </button>
         </div>
 
-        {/* Body */}
+        {/* A senha recém-criada tem prioridade: ela só aparece uma vez. */}
+        {limitNotice && !createdPassword ? (
+          <div className="p-6 space-y-5">
+            <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+              <Users className="w-5 h-5 mt-0.5 shrink-0" />
+              <p className="text-sm">{limitNotice}</p>
+            </div>
+            <div className="flex items-center justify-end gap-3">
+              <Button type="button" variant="outline" onClick={handleClose}>Fechar</Button>
+              <Link href="/nutritionist/plano" onClick={handleClose}
+                className="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-700">
+                Ver os planos
+              </Link>
+            </div>
+          </div>
+        ) : (
+        /* Body */
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">
@@ -284,6 +319,7 @@ export function AddPatientModal({ isOpen, onClose, onPatientAdded }: AddPatientM
             </Button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

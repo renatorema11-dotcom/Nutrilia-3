@@ -20,8 +20,8 @@ const STEPS: TourStep[] = [
   },
   {
     target: '.tour-plan-generator',
-    title: 'Gerador Criativo de Cardápios com IA',
-    content: 'Nesta área, você pode gerar ideias criativas de planos e receitas com auxílio do Gemini, totalmente alinhadas aos seus objetivos e preferências!',
+    title: 'Cardápio Criativo com IA',
+    content: 'Quer fugir da rotina? Peça uma ideia de cardápio: a inteligência artificial sugere e a sua nutricionista confere. Quando ela aprovar, o cardápio aparece em "Meu Plano".',
     placement: 'bottom',
   },
   {
